@@ -84,6 +84,8 @@ test('网页访问设置位于账号与网络的代理下方，宿主命令已�
   assert.ok(panels.includes("'data-testid':'agy-web-access'"));
   const host = readFileSync(new URL('../lib/native-host.mjs', import.meta.url), 'utf8');
   assert.ok(host.includes('reply = await gatewayController(request)'));
+  assert.ok(host.includes("join(pluginDir, 'lib', 'gateway-cli.mjs')"));
+  assert.equal(host.includes("join(pluginDir, 'gateway', 'bin', 'agyhub')"), false);
 });
 
 test('隔离渲染网页访问组件，启停发送固定命令并显示证书入口', async () => {
