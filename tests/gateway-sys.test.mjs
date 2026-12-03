@@ -16,6 +16,8 @@ import {
   matchesGatewayProcess,
   nowSecs,
   outputTimeout,
+  parseLsappinfoList,
+  parseLsofPidInfo,
   parsePsStartTime,
   pidAlive,
   pidCommand,
@@ -115,6 +117,26 @@ test('parsePsStartTime 正确解析 POSIX lstart 格式并拒绝非法输入', (
   assert.ok(typeof ts === 'number' && ts > 1700000000);
   assert.equal(parsePsStartTime(''), null);
   assert.equal(parsePsStartTime('not-a-date'), null);
+});
+
+test('parseLsofPidInfo 与 parseLsappinfoList 在 /bin/ps 被管控拦截时准确解析进程信息', () => {
+  const lsofSample = 'p40366\ncnode\nu501\nftxt\nn/opt/node/bin/node\nftxt\nn/usr/lib/dyld\n';
+  assert.deepEqual(parseLsofPidInfo(lsofSample), {
+    pid: 40366,
+    comm: 'node',
+    uid: 501,
+    exe: '/opt/node/bin/node',
+  });
+
+  const appSample = [
+    '99) "Antigravity" ASN:0x0-0x2c48c46:',
+    '    bundleID="com.google.antigravity"',
+    '    executable path="/Applications/Antigravity.app/Contents/MacOS/Antigravity"',
+    '    pid = 32583 token=[sess=100021]',
+  ].join('\n');
+  assert.deepEqual(parseLsappinfoList(appSample), [
+    { pid: 32583, exe: '/Applications/Antigravity.app/Contents/MacOS/Antigravity' },
+  ]);
 });
 
 test('matchesGatewayProcess 严格区分大小写并兼容 Rust 二进制与 Node 网关入口', () => {

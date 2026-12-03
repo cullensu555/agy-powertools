@@ -111,6 +111,17 @@ test('cert: 优先复用旧版 .agy-certs 中的根 CA 而不新造 CA', async (
   });
 });
 
+test('cert: 旧版 Rust flock 遗留的空 .lock 文件不会阻塞 JS 证书生成与复用', async () => {
+  await withTempDir(async dir => {
+    // 模拟 Rust 版遗留在 certs/ 下的 0 字节 .lock 文件
+    writeFileSync(join(dir, '.lock'), '');
+    const started = Date.now();
+    const bundle = await ensureCerts(dir, { ips: ['127.0.0.1'], disableLegacyLookup: true });
+    assert.ok(bundle.caFingerprint);
+    assert.ok(Date.now() - started < 5000, '不应被旧版 .lock 阻塞');
+  });
+});
+
 test('trust: verify-cert 校验信任状态，用户取消密码框时不二次弹窗', async () => {
   await withTempDir(async dir => {
     assert.equal(await isTrusted(dir, { platform: 'darwin' }), false);
