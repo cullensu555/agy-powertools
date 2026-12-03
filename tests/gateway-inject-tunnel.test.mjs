@@ -88,6 +88,9 @@ test('inject: HTML 注入仅在可用时加载同源 /__agy/powertools.js，绝�
   assert.equal(ca.contentType, 'application/x-x509-ca-cert');
   const diag = await builtinAsset('/__agy/diag', '');
   assert.ok(diag.body.toString('utf8').includes('window.isSecureContext'));
+  const swProbe = await builtinAsset('/__agy/sw-probe.js', '');
+  assert.equal(swProbe.contentType, 'application/javascript; charset=utf-8');
+  assert.ok(swProbe.body.toString('utf8').includes('skipWaiting'));
 });
 
 test('inject: PNG 白底合成去掉 alpha 通道并输出合法 RGB PNG', () => {
