@@ -34,6 +34,20 @@
 
 <table>
   <tr>
+    <th width="50%">LAN &amp; SSH Web Access Settings (Pure Node.js Gateway)</th>
+    <th width="50%">Mobile Web Access (Installable as PWA)</th>
+  </tr>
+  <tr>
+    <td>
+      <img src="docs/images/card-web-access-settings.png" alt="Web access settings with QR code and SSH host selector" width="100%" />
+      <p>Toggle local and SSH remote web access under Settings → Accounts &amp; Network → Web access, with QR codes, access token rotation, and local root CA management—no proxy required.</p>
+    </td>
+    <td>
+      <img src="docs/images/card-web-access.png" alt="Mobile LAN and SSH web access screenshots" width="100%" />
+      <p>Open directly from your phone on the same LAN for project switching, chat, context breakdown rings, usage heatmap, and thinking translation—installable as a full-screen PWA.</p>
+    </td>
+  </tr>
+  <tr>
     <th width="50%">Context, Speed &amp; Dual-Ring Quota</th>
     <th width="50%">Overview Progress, Quota &amp; Subagents</th>
   </tr>

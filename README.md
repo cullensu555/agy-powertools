@@ -34,6 +34,20 @@
 
 <table>
   <tr>
+    <th width="50%">局域网与 SSH 网页访问入口（纯 Node.js 网关）</th>
+    <th width="50%">手机端网页访问（支持安装为桌面 PWA）</th>
+  </tr>
+  <tr>
+    <td>
+      <img src="docs/images/card-web-access-settings.png" alt="设置页网页访问入口与二维码配置" width="100%" />
+      <p>在「设置 → 账号与网络 → 网页访问」一键开启本机与 SSH 远端访问，支持二维码扫码、口令轮换与本地根证书信任管理，无需独立代理。</p>
+    </td>
+    <td>
+      <img src="docs/images/card-web-access.png" alt="手机端局域网与 SSH 网页访问界面预览" width="100%" />
+      <p>手机浏览器直连同一局域网即可查看侧栏项目、发起对话、使用上下文拆解圆环、用量概览热力图及思维过程翻译，可装为全屏 PWA 应用。</p>
+    </td>
+  </tr>
+  <tr>
     <th width="50%">上下文、生成速度与双环额度</th>
     <th width="50%">右侧任务进度、当前额度与子智能体</th>
   </tr>
