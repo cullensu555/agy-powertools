@@ -287,6 +287,10 @@ The extensions listed below are maintained and distributed independently by comm
 
 ## Changelog
 
+### v2.20.3
+- **Improved**: Refined per-platform root CA guidance in the web gateway: Android / desktop browsers probe real TLS trust via `/__agy/sw-probe.js` and auto-hide the banner once trusted; iOS Safari shows a gentle bottom guide with "Download Root CA / View Steps / Already Installed" that stays hidden once dismissed or opened as a standalone Home Screen PWA; added live certificate probe status to `/__agy/diag`.
+- **Fixed**: Fixed an unhandled `'error'` event in `gateway-proxy.mjs` when a client cancels an upstream request before the error listener is attached.
+
 ### v2.20.2
 
 **Mobile Root Certificate Setup UX**
