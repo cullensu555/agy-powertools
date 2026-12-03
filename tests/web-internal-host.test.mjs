@@ -127,12 +127,12 @@ test('settings/state 正常返回，settings 不泄漏桌面配置', async t => 
   assert.equal(settings.headers['cache-control'], 'no-store');
 });
 
-test('请求限制 8192 字节，响应限制 1 MiB，异常不暴露内部路径', async t => {
+test('请求限制 32768 字节，响应限制 1 MiB，异常不暴露内部路径', async t => {
   const f = await fixture(t, { handlersForScope: () => ({
     state: () => 'x'.repeat(1024 * 1024), dashboard: () => { throw new Error('/private/hidden'); }
   }) });
-  assert.equal((await invoke(f, { body: 'x'.repeat(8193), headers: { 'content-length': 8193 } })).status, 413);
-  assert.equal((await invoke(f, { chunks: ['x'.repeat(4096), 'x'.repeat(4097)] })).status, 413);
+  assert.equal((await invoke(f, { body: 'x'.repeat(32769), headers: { 'content-length': 32769 } })).status, 413);
+  assert.equal((await invoke(f, { chunks: ['x'.repeat(16384), 'x'.repeat(16385)] })).status, 413);
   assert.equal((await invoke(f)).status, 413);
   const failed = await invoke(f, { body: { id: 3, method: 'dashboard' } });
   assert.deepEqual(failed.body, { error: '数据读取失败' });

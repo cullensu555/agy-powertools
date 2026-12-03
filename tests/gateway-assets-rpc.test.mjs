@@ -78,7 +78,7 @@ test('assets: 双 scope 严格隔离、缺省返回 null、拒绝符号链接和
 });
 
 test('web-rpc: 校验请求 origin/authority/scope/body 限制与超时预算', () => {
-  assert.equal(timeoutForScope('web'), 10_000);
+  assert.equal(timeoutForScope('web'), 30_000);
   assert.equal(timeoutForScope('ssh_web'), 45_000);
 
   const ok = validateWebRpcRequest('https://localhost:8898', 'localhost:8898', 'web', '{"method":"x"}');

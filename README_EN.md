@@ -2,13 +2,12 @@
   <img src="assets/logo.svg" width="72" height="72" alt="Agy Powertools Logo" />
   <h1>Agy Powertools</h1>
   <p><strong>Native enhancement plugin for Antigravity 2.0</strong></p>
-  <p>13 UI languages, context &amp; usage stats, compact layout, session branching &amp; editing, multi-account switching, no-TUN proxy, multi-device sync, SSH &amp; WSL2 support</p>
+  <p>13 UI languages, context &amp; usage stats, compact layout, session branching &amp; editing, mobile/browser LAN &amp; SSH web access, multi-account switching, no-TUN proxy, multi-device sync, WSL2 support</p>
   <!-- plugin-badges:start -->
   <p>
-    <a href="https://github.com/WhiteBr1ck/agy-powertools/releases"><img src="https://img.shields.io/github/v/release/WhiteBr1ck/agy-powertools?label=Release&color=2563eb" height="20" alt="Release" /></a>
-    <a href="https://github.com/WhiteBr1ck/agy-powertools/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/WhiteBr1ck/agy-powertools/ci.yml?label=CI" height="20" alt="CI" /></a>
-    <a href="LICENSE"><img src="https://img.shields.io/github/license/WhiteBr1ck/agy-powertools?label=License&color=16a34a" height="20" alt="MIT License" /></a>
-    <img src="https://img.shields.io/badge/Antigravity-2.35.x-0f172a" height="20" alt="Antigravity 2.35.x" />
+    <a href="https://github.com/cullensu555/agy-powertools/releases"><img src="https://img.shields.io/github/v/release/cullensu555/agy-powertools?label=Release&color=2563eb" height="20" alt="Release" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/cullensu555/agy-powertools?label=License&color=16a34a" height="20" alt="MIT License" /></a>
+    <img src="https://img.shields.io/badge/Antigravity-2.35%2B-0f172a" height="20" alt="Antigravity 2.35+" />
     <img src="https://img.shields.io/badge/Node.js-%3E%3D22.13-339933" height="20" alt="Node.js >= 22.13" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20WSL2-475569" height="20" alt="Platform" />
   </p>
@@ -140,13 +139,13 @@
 
 Send this prompt to Antigravity or another local coding agent:
 
-> Please install Agy Powertools from https://github.com/WhiteBr1ck/agy-powertools . Read README_EN.md and docs/INSTALL_AGENT.md first, and run the unified installer provided by the project using local Node.js or Antigravity's bundled runtime. Keep all other plugins, account settings, and chat history intact, and do not force-close the running client. Verify the installed version afterward and remind me if a client restart is needed.
+> Please install Agy Powertools from https://github.com/cullensu555/agy-powertools . Read README_EN.md and docs/INSTALL_AGENT.md first, and run the unified installer provided by the project using local Node.js or Antigravity's bundled runtime. Keep all other plugins, account settings, and chat history intact, and do not force-close the running client. Verify the installed version afterward and remind me if a client restart is needed.
 
 See [Agent installation guide](docs/INSTALL_AGENT.md) for details.
 
 ### Option 2: Command line
 
-Download and extract the latest ZIP from [Releases](https://github.com/WhiteBr1ck/agy-powertools/releases) (or clone this repository), then run:
+Download and extract the latest ZIP from [Releases](https://github.com/cullensu555/agy-powertools/releases) (or clone this repository), then run:
 
 ```powershell
 # Windows (PowerShell)
@@ -273,6 +272,14 @@ The extensions listed below are maintained and distributed independently by comm
 ---
 
 ## Changelog
+
+### v2.20.0
+
+**New: Mobile / Browser Web Access (Pure Node.js HTTPS/HTTP2 Gateway)**
+- `gateway` Full pure-Node.js HTTPS + HTTP/2 reverse-proxy gateway (RFC 8441 WebSocket, backpressure flow control, ping heartbeat & disconnect cleanup, local root CA with IP-change hot-reload, local 8898 and SSH remote 8897 modes) with **zero native binary dependencies**, working out of the box after `git clone` or ZIP download on macOS / Windows / Linux
+- `web` Integrated Web Access controls under **Settings -> Accounts & Network -> Web access** (local/SSH toggles, host picker, QR code, copy link, token rotation, consolidated certificate trust indicator); mobile & browser sessions support context rings, usage telemetry, session search, safe display settings, capability-guarded branching/editing, and **web thinking-process translation**
+- `defaults` Enable `autoCheckUpdates`, `autoInstallUpdates` (idle hot-update), and macOS `macAutoRelaunch` by default for smoother setup and upgrades
+- `compat` Resilient macOS process inspection when `/bin/ps` is blocked by endpoint security (automatic fallback to `lsof`/`lsappinfo`), `Antigravity Helper (ELECTRON_RUN_AS_NODE)` recognition, and seamless lock migration from legacy Rust installations
 
 ### v2.19.12
 

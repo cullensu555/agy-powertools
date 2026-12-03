@@ -2,13 +2,12 @@
   <img src="assets/logo.svg" width="72" height="72" alt="Agy Powertools Logo" />
   <h1>Agy Powertools</h1>
   <p><strong>Antigravity 2.0 原生增强插件</strong></p>
-  <p>13 种界面语言、上下文与用量统计、紧凑排版、会话分支与编辑、多账号切换、免 TUN 代理、多设备同步、SSH 与 WSL2 支持</p>
+  <p>13 种界面语言、上下文与用量统计、紧凑排版、会话分支与编辑、手机/浏览器局域网与 SSH 网页访问、多账号切换、免 TUN 代理、多设备同步、WSL2 支持</p>
   <!-- plugin-badges:start -->
   <p>
-    <a href="https://github.com/WhiteBr1ck/agy-powertools/releases"><img src="https://img.shields.io/github/v/release/WhiteBr1ck/agy-powertools?label=Release&color=2563eb" height="20" alt="Release" /></a>
-    <a href="https://github.com/WhiteBr1ck/agy-powertools/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/WhiteBr1ck/agy-powertools/ci.yml?label=CI" height="20" alt="CI" /></a>
-    <a href="LICENSE"><img src="https://img.shields.io/github/license/WhiteBr1ck/agy-powertools?label=License&color=16a34a" height="20" alt="MIT License" /></a>
-    <img src="https://img.shields.io/badge/Antigravity-2.35.x-0f172a" height="20" alt="Antigravity 2.35.x" />
+    <a href="https://github.com/cullensu555/agy-powertools/releases"><img src="https://img.shields.io/github/v/release/cullensu555/agy-powertools?label=Release&color=2563eb" height="20" alt="Release" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/cullensu555/agy-powertools?label=License&color=16a34a" height="20" alt="MIT License" /></a>
+    <img src="https://img.shields.io/badge/Antigravity-2.35%2B-0f172a" height="20" alt="Antigravity 2.35+" />
     <img src="https://img.shields.io/badge/Node.js-%3E%3D22.13-339933" height="20" alt="Node.js >= 22.13" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20WSL2-475569" height="20" alt="Platform" />
   </p>
@@ -112,6 +111,7 @@
 - **会话分支、原位编辑与输入效率**：可从任意历史回答或菜单无损分支出新会话（支持含子智能体的会话）；点击已发消息直接在原位用原生输入框修改重发；支持粘贴长文本自动转 `.txt` 附件（默认关闭）、拖入超过 20 MB 文件自动转原生引用、拖拽文件夹创建项目，以及文件右键「打开方式 >」（含 `#L:C` 行号跳转）。
 - **右侧概览增强与未读提醒**：右侧概览实时解析原生步骤清单，展示 3D 粒子球、20 点阵进度条、可折叠账号额度与单行子智能体统计，支持窄窗口固定图钉；后台对话完成时在窗口标题显示未读计数。
 - **多账号切换与免 TUN 代理（均默认关闭）**：基于 Windows 凭据管理器、macOS 钥匙串或 Linux Secret Service 本地隔离并切换多个 Google 账号（支持耗尽自动切号）；独立代理无需全局 TUN，内置一键自动检测、连通性测试与强制 HTTP/1.1。
+- **手机 / 浏览器网页访问（纯 Node.js HTTPS/HTTP2 网关）**：在 **设置 -> 账号与网络 -> 网页访问** 一键开启本机（8898）与 SSH 远端（8897）网页访问，支持口令鉴权、二维码扫码、本地根 CA 签发（可装成手机桌面 PWA）、Powertools 上下文圆环/会话统计/搜索筛选/分支与编辑以及思维过程翻译；纯 JS 零二进制依赖，clone 或下载 Release 后开箱即用，支持 macOS / Windows / Linux。
 - **SSH 远程与 WSL2 支持**：桌面端连 `SSH` 远端窗口时直接读取远端会话与用量统计，不需要在服务器装插件；Windows + WSL2 模式下自动处理跨系统 CDP 连接（兼容 NAT 和 Mirrored）、凭据隔离与重启。
 - **实验性 AI 高级功能（默认关闭）**：在设置页「高级功能」中提供**子智能体 (Powertools)**（通过官方 MCP 将本地代码库任务委派给本机 OpenAI Codex 或自定义供应商模型，支持按当前会话隔离、划词引用追问、原生折叠工具组、四协议 SSE 流式输出、自动上下文压缩、停靠侧栏与全屏工作区及四协议原生联网搜索）、思维过程翻译（内置免登录免费翻译或自定义 AI 模型、双语对照、可选同步翻译步骤摘要）、新会话标题自动翻译、输入框 `Tab` 意图预测，以及兼容 OpenAI / OpenAI Responses / Anthropic / Gemini 四协议（支持直连 `http://` 与 `https://`）的自定义供应商管理。
 
@@ -140,13 +140,13 @@
 
 把下面这段话直接发给 Antigravity 或其他可执行本地命令的 Agent：
 
-> 请帮我安装 Agy Powertools：https://github.com/WhiteBr1ck/agy-powertools 。先阅读 README 和 docs/INSTALL_AGENT.md，使用项目提供的统一安装器，优先使用已有 Node.js 或 Antigravity 自带运行环境。保留其他插件、账户设置和聊天记录，不要强制退出当前客户端。安装后核对版本并告诉我结果；需要重启时最后提醒我。
+> 请帮我安装 Agy Powertools：https://github.com/cullensu555/agy-powertools 。先阅读 README 和 docs/INSTALL_AGENT.md，使用项目提供的统一安装器，优先使用已有 Node.js 或 Antigravity 自带运行环境。保留其他插件、账户设置和聊天记录，不要强制退出当前客户端。安装后核对版本并告诉我结果；需要重启时最后提醒我。
 
 详细步骤见 [Agent 安装指南](docs/INSTALL_AGENT.md)。
 
 ### 方式二：命令行安装
 
-从 [Releases](https://github.com/WhiteBr1ck/agy-powertools/releases) 下载最新 ZIP 解压（或克隆本仓库），在项目目录运行：
+从 [Releases](https://github.com/cullensu555/agy-powertools/releases) 下载最新 ZIP 解压（或克隆本仓库），在项目目录运行：
 
 ```powershell
 # Windows (PowerShell)
@@ -166,7 +166,7 @@ sh ./install.sh
 > **v2.17.3 及更早版本升级提示**：由于 `v2.18.0+` 新增了顶层 `mcp_config.json`，旧版本内置校验器会拦截应用内热更新。请直接复制下方提示词发给 Agent 执行一次覆盖升级（保留全部设置、账号与聊天记录，详见 [#193](https://github.com/WhiteBr1ck/agy-powertools/issues/193)），`v2.19.1+` 已彻底修复跨版本热更新校验与悬浮弹窗关闭体验：
 >
 > ```text
-> 请帮我覆盖升级 Agy Powertools 到最新版本：https://github.com/WhiteBr1ck/agy-powertools 。先阅读 README 和 docs/INSTALL_AGENT.md，使用项目统一安装器覆盖安装，保留已有设置、多账号和聊天记录，不要强制退出当前客户端；安装后核对版本号并提醒我重启。
+> 请帮我覆盖升级 Agy Powertools 到最新版本：https://github.com/cullensu555/agy-powertools 。先阅读 README 和 docs/INSTALL_AGENT.md，使用项目统一安装器覆盖安装，保留已有设置、多账号和聊天记录，不要强制退出当前客户端；安装后核对版本号并提醒我重启。
 > ```
 >
 > 如需手动升级，也可运行上方 `install.ps1` / `install.sh` 完成覆盖安装。
@@ -273,6 +273,14 @@ sh ./install.sh
 ---
 
 ## 更新日志
+
+### v2.20.0
+
+**重磅新增：手机 / 浏览器网页访问（纯 Node.js HTTPS/HTTP2 网关）**
+- `gateway` 用纯 Node.js 完整实现 HTTPS + HTTP/2 反向代理网关（支持 RFC 8441 WebSocket、背压流控、心跳断流回收、本地根 CA 签发与换网热更新、本机 8898 与 SSH 远端 8897 双模式），**零原生二进制依赖**，跨 macOS / Windows / Linux，全新 `git clone` 或下载 Release 后开箱即用
+- `web` 在 **设置 -> 账号与网络 -> 网页访问** 集成启停开关、SSH 主机选择、二维码、复制链接、口令轮换与统一的证书信任状态提示；手机与局域网浏览器打开即可使用 Powertools 上下文圆环、用量统计、会话搜索筛选、安全展示设置、上游能力探测分支/编辑以及 **网页版思维过程翻译**
+- `defaults` 默认开启「启动时自动检查更新」「空闲时自动热更新」与 macOS「冷启动自动重启启用」，降低首次安装与升级的使用门槛
+- `compat` 兼容企业管控拦截 `/bin/ps`（macOS 自动回退 `lsof`/`lsappinfo`）、兼容 `Antigravity Helper (ELECTRON_RUN_AS_NODE)` 运行时识别与旧版证书锁文件无缝迁移
 
 ### v2.19.12
 
@@ -475,5 +483,5 @@ sh ./install.sh
 ## 协议与链接
 
 - **开源协议**：[MIT License](LICENSE)
-- **问题反馈**：[GitHub Issues](https://github.com/WhiteBr1ck/agy-powertools/issues)（提交时请附上操作系统、Antigravity 版本和插件版本）
+- **问题反馈**：[GitHub Issues](https://github.com/cullensu555/agy-powertools/issues)（提交时请附上操作系统、Antigravity 版本和插件版本）
 - **友情链接**：[LINUX DO](https://linux.do/) - 新的理想型社区

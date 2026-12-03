@@ -479,7 +479,7 @@ test('native 集成手机开关独立且延迟 import，打包明确包含 runti
   assert.match(native, /await import\('\.\/gateway-web-runtime\.mjs'\)/);
   assert.match(native, /setInterval\(webRuntimeTick, 5000\)/);
   assert.match(native, /await webRuntimePending/);
-  assert.match(native, /appDataDir: getAppDataDir\(\), settings, controller: gatewayController\s*\n/);
+  assert.match(native, /appDataDir: getAppDataDir\(\), settings, controller: gatewayController,\s*\n\s*translateThinking:/);
   const packaging = await readFile(new URL('../lib/package.mjs', import.meta.url), 'utf8');
   for (const name of ['gateway-web-runtime.mjs', 'mobile-bundle.mjs', 'web-internal-host.mjs', 'web-remote-data-handlers.mjs', 'web-ui-settings.mjs', 'vendor/qrcode.cjs']) {
     assert.ok(packaging.includes(`'lib/${name}'`));

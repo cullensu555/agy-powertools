@@ -83,11 +83,43 @@ test('搜索参数保留合法范围与列表，拒绝未知字段和无效输�
 
 test('限制请求大小，未接入方法明确返回501，后台异常不暴露路径', async () => {
   const handler = createWebHostHandler({ origin, authenticate: () => true, handlers: { state: () => { throw Error('/private/secret'); } } });
-  assert.equal((await call(handler, 'x'.repeat(8193))).status, 413);
+  assert.equal((await call(handler, 'x'.repeat(32769))).status, 413);
   assert.equal((await call(handler, { id: 1, method: 'dashboard' })).status, 501);
   const failed = await call(handler, body);
   assert.equal(failed.status, 500);
   assert.ok(!failed.body.includes('secret'));
+});
+
+test('网页版思维过程翻译 RPC 校验参数、调用处理函数并阻止超长或非法字段', async () => {
+  const valid = validateWebHostRequest({
+    id: 7,
+    method: 'beta.translateThinking',
+    reqId: 'tr-1',
+    text: 'Let me check the logs.',
+    targetLang: 'zh-CN',
+    contextPrev: 'prev',
+  });
+  assert.deepEqual(valid, {
+    id: 7,
+    method: 'beta.translateThinking',
+    reqId: 'tr-1',
+    text: 'Let me check the logs.',
+    targetLang: 'zh-CN',
+    contextPrev: 'prev',
+  });
+  assert.throws(() => validateWebHostRequest({ id: 8, method: 'beta.translateThinking', text: 'a', apiKey: 'leak' }));
+  assert.throws(() => validateWebHostRequest({ id: 9, method: 'beta.translateThinking', text: 'a'.repeat(24001) }));
+
+  const handler = createWebHostHandler({
+    origin,
+    authenticate: () => true,
+    handlers: {
+      'beta.translateThinking': async req => ({ ok: true, text: `译:${req.text}`, cached: false, engineUsed: 'free' }),
+    },
+  });
+  const ok = await call(handler, { id: 10, method: 'beta.translateThinking', text: 'hello', targetLang: 'zh-CN' });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(JSON.parse(ok.body), { id: 10, result: { ok: true, text: '译:hello', cached: false, engineUsed: 'free' } });
 });
 
 test('前后端传输契约端到端回传结果（不启动真实服务）', async () => {
