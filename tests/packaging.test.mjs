@@ -17,6 +17,12 @@ test('融合安装包包含纯 JS 网关与许可且安装后可执行，不带 
   assert.ok(paths.has('gateway/LICENSE'));
   assert.ok(paths.has('lib/gateway-cli.mjs'));
   assert.ok(paths.has('lib/gateway-server.mjs'));
+  // 所有内置版本号必须与 package.json 一致，否则 native-host 每 4 秒会误判页面版本过期反复重载
+  const pkgVer = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')).version;
+  assert.equal(JSON.parse(readFileSync(join(repoRoot, 'plugin.json'), 'utf8')).version, pkgVer);
+  assert.equal(JSON.parse(readFileSync(join(repoRoot, 'sidecars', 'inspector', 'sidecar.json'), 'utf8')).env.AGY_POWERTOOLS_VERSION, pkgVer);
+  assert.ok(readFileSync(join(repoRoot, 'lib', 'native-client.js'), 'utf8').includes(`const version='${pkgVer}';`));
+  assert.ok(readFileSync(join(repoRoot, 'lib', 'native-ui.js'), 'utf8').includes(`const version = '${pkgVer}';`));
   assert.ok(![...paths].some(path => path.startsWith('gateway/target/')));
   assert.ok(![...paths].some(path => path.startsWith('gateway/bin/')));
   const destination = mkdtempSync(join(tmpdir(), 'pt-gateway-package-'));
