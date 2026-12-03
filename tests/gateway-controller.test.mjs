@@ -92,7 +92,7 @@ test('隔离渲染网页访问组件，启停发送固定命令并显示证书�
   const panels = readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
   const start = panels.indexOf('    function WebAccessSection(){');
   const end = panels.indexOf('    function NetworkProxySection', start);
-  const state = [{ available: true, web: { enabled: false, running: true, url: 'https://localhost:18898/' }, ssh_web: {} }, ['sample-host'], 'sample-host', false, '', {}, ''];
+  const state = [{ available: true, caTrusted: true, web: { enabled: false, running: true, url: 'https://localhost:18898/' }, ssh_web: { enabled: true, running: true, url: 'https://localhost:18897/' } }, ['sample-host'], 'sample-host', false, '', {}, ''];
   const calls = [];
   let index = 0;
   const context = vm.createContext({
@@ -108,7 +108,10 @@ test('隔离渲染网页访问组件，启停发送固定命令并显示证书�
   const walk = node => { if (Array.isArray(node)) { node.forEach(walk); return; } if (node && typeof node === 'object') { nodes.push(node); (node.children || []).forEach(walk); if (node.props?.rightElement) walk(node.props.rightElement); } };
   walk(tree);
   assert.ok(nodes.some(node => node.props?.['data-testid'] === 'agy-web-access'));
-  assert.ok(nodes.some(node => node.type === 'a' && node.props.href === 'https://localhost:18898/__agy/ca.crt'));
+  // 两栏共用一张根 CA，证书下载统一收口为底部一处（不重复显示两次）
+  const certLinks = nodes.filter(node => node.type === 'a' && node.props.href === 'https://localhost:18898/__agy/ca.crt');
+  assert.equal(certLinks.length, 1);
+  assert.equal(certLinks[0].props['data-testid'], 'agy-web-ca-download');
   assert.ok(nodes.some(node => node.type === 'a' && node.props.href === 'https://localhost:18898/'));
   const select = nodes.find(node => node.type === 'native-select');
   assert.equal(Boolean(select.props.disabled), false);
