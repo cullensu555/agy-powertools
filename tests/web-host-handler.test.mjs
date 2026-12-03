@@ -185,7 +185,9 @@ test('原生消息编辑被拒绝时保留 conversationOnly 且不发送替换�
     } }
   };
   const element = { '__reactFiber$fixture': { tag: 0, memoizedProps: message,
-    return: { tag: 10, type: {}, memoizedProps: { value: chat }, return: null } } };
+    return: { tag: 10, type: {}, memoizedProps: { value: chat },
+      // 上游声明仅对话回退，编辑才允许进入回退阶段；本用例验证的是回退失败后的行为。
+      return: { tag: 10, type: {}, memoizedProps: { value: { get: k => k === 'conversationView' ? { conversationOnlyRevertEnabled: true } : undefined } }, return: null } } } };
   const context = vm.createContext({
     document: { querySelector: () => element }, HU: metadata => metadata.index,
     fetch() { throw new Error('不应调用网页桥'); }

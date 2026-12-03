@@ -413,7 +413,7 @@ test('message editing rewinds conversation only and preserves attachment and ref
   const message = { cascadeId: 'source', metadata: { index: 4 }, step: { items: [{ chunk: { case: 'text', value: 'before' } }, scope, { chunk: { case: 'text', value: 'after' } }], media, artifactComments: [{ comment: 'keep' }] } };
   const value = { stepHandler: { async revertToIndex(...args) { calls.push(['revert', ...args]); } }, async sendMessage(payload) { calls.push(['send', payload]); } };
   const context = vm.createContext({ document: { querySelector() {} }, HU: metadata => metadata.index });
-  const element = { '__reactFiber$fixture': { tag: 0, memoizedProps: message, return: { tag: 10, type: {}, memoizedProps: { value }, return: null } } };
+  const element = { '__reactFiber$fixture': { tag: 0, memoizedProps: message, return: { tag: 10, type: {}, memoizedProps: { value }, return: { tag: 10, type: {}, memoizedProps: { value: { get: k => k === 'conversationView' ? { conversationOnlyRevertEnabled: true } : undefined, featureNames: ['conversationView'] } }, return: null } } } };
   vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
   await context.__agyNativeAdapter.editAndResend(element, 'replacement');
   assert.deepEqual(JSON.parse(JSON.stringify(calls[0])), ['revert', 'source', 3, { conversationOnly: true }]);
@@ -498,7 +498,7 @@ test('composer-driven message editing loads rich quotes and media into Lexical, 
           tag: 10, type: {}, memoizedProps: { value: { inputBoxRef: { current: box }, getLexicalEditor: () => editor } },
           return: {
             tag: 10, type: {}, memoizedProps: { value: optimistic },
-            return: { tag: 10, type: {}, memoizedProps: { value: service }, return: null }
+            return: { tag: 10, type: {}, memoizedProps: { value: service }, return: { tag: 10, type: {}, memoizedProps: { value: { get: k => k === 'conversationView' ? { conversationOnlyRevertEnabled: true } : undefined, featureNames: ['conversationView'] } }, return: null } }
           }
         }
       }
@@ -597,7 +597,7 @@ test('suspendEdit preserves edited text and media across session switch without 
           tag: 10, type: {}, memoizedProps: { value: { stepHandler } },
           return: {
             tag: 10, type: {}, memoizedProps: { value: { inputBoxRef: { current: box }, getLexicalEditor: () => editor } },
-            return: { tag: 10, type: {}, memoizedProps: { value: service }, return: null }
+            return: { tag: 10, type: {}, memoizedProps: { value: service }, return: { tag: 10, type: {}, memoizedProps: { value: { get: k => k === 'conversationView' ? { conversationOnlyRevertEnabled: true } : undefined, featureNames: ['conversationView'] } }, return: null } }
           }
         }
       }
@@ -894,7 +894,7 @@ test('stable sendUserCascadeMessage wrapper preserves edit revert even when comp
         tag: 10, type: {}, memoizedProps: { value: { stepHandler } },
         return: {
           tag: 10, type: {}, memoizedProps: { value: { inputBoxRef: { current: box }, getLexicalEditor: () => editor } },
-          return: { tag: 10, type: {}, memoizedProps: { value: service }, return: null }
+          return: { tag: 10, type: {}, memoizedProps: { value: service }, return: { tag: 10, type: {}, memoizedProps: { value: { get: k => k === 'conversationView' ? { conversationOnlyRevertEnabled: true } : undefined, featureNames: ['conversationView'] } }, return: null } }
         }
       }
     }
@@ -1177,7 +1177,7 @@ test('inline edit capture-phase Enter and Send click revert and resend directly 
           tag: 10, type: {}, memoizedProps: { value: { inputBoxRef: { current: box }, getLexicalEditor: () => editor } },
           return: {
             tag: 10, type: {}, memoizedProps: { value: service },
-            return: { tag: 10, type: {}, memoizedProps: { value: { core: { authService: authSvc } } }, return: null }
+            return: { tag: 10, type: {}, memoizedProps: { value: { core: { authService: authSvc } } }, return: { tag: 10, type: {}, memoizedProps: { value: { get: k => k === 'conversationView' ? { conversationOnlyRevertEnabled: true } : undefined, featureNames: ['conversationView'] } }, return: null } }
           }
         }
       }

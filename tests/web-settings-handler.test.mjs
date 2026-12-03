@@ -50,7 +50,13 @@ test('网页公开设置继承桌面请求值与真实展示键，不泄漏私�
   }
   for (const key of WEB_UI_SETTING_KEYS) assert.ok(Object.hasOwn(DEFAULT_SETTINGS, key), key);
   for (const key of Object.keys(privateSettings)) assert.equal(Object.hasOwn(value, key), false, key);
-  for (const key of ['autoAllow', 'responseBranch', 'messageEdit', 'externalSubagents', 'macAutoRelaunch']) assert.equal(value[key], false, key);
+  // 分支与编辑已改为原生 provider + 运行时能力探测，不再在设置层固定关闭；
+  // 其余桌面专属能力仍必须保持只读关闭。
+  for (const key of ['autoAllow', 'externalSubagents', 'macAutoRelaunch']) assert.equal(value[key], false, key);
+  for (const key of ['responseBranch', 'messageEdit']) {
+    assert.ok(WEB_UI_SETTING_KEYS.includes(key), key);
+    assert.equal(value[key], DEFAULT_SETTINGS[key], key);
+  }
   assert.equal(WEB_UI_SETTING_KEYS.includes('stageUpdates'), false);
   assert.equal(WEB_UI_SETTING_KEYS.includes('contextLimit'), false);
 });
@@ -97,7 +103,7 @@ test('未知项和危险设置拒绝整个patch，不写入桌面store', async (
     'stageUpdates', 'contextLimit', 'efficientIO', 'proxyEnabled', 'proxyUrl', 'syncDir',
     'certificatePath', 'gatewayToken', 'macAutoRelaunch', 'externalSubagents', 'externalPermission',
     'autoAllow', 'autoAllowScope', 'multiAccount', 'accountSwitcher', 'autoSwitchAccount',
-    'customCssEnabled', 'sshCommandPaste', 'pasteCollapse', 'sidebarFolderDrop', 'responseBranch', 'messageEdit'
+    'customCssEnabled', 'sshCommandPaste', 'pasteCollapse', 'sidebarFolderDrop'
   ]) {
     await assert.rejects(handler({ id: 1, method: 'settings.set', settings: { compact: true, [key]: DEFAULT_SETTINGS[key] ?? true } }), /不允许/);
   }
