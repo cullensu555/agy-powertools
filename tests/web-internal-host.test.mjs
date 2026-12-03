@@ -149,10 +149,18 @@ test('超时取消响应并向只读 handler 传递中止信号', async t => {
   assert.equal(signal.aborted, true);
 });
 
+test('SSH 超时按已认证 scope 独立选择，正文 scope 不能扩大本地预算', async t => {
+  const f = await fixture(t, { timeoutMs: 30, sshTimeoutMs: 150, handlersForScope: () => ({
+    state: () => new Promise(resolve => setTimeout(() => resolve({ ok: true }), 70))
+  }) });
+  assert.equal((await invoke(f, { body: { ...state, scope: 'ssh_web' } })).status, 504);
+  assert.equal((await invoke(f, { headers: { [WEB_INTERNAL_HEADERS.scope]: 'ssh_web' } })).status, 200);
+});
+
 test('配置边界拒绝 TCP 地址、短密钥、任意范围及无界超时', () => {
   const options = { socketPath: join(tmpdir(), 'unused.sock'), internalKey: randomBytes(32).toString('hex'), handlersForScope: () => ({}) };
   for (const patch of [{ socketPath: 'localhost:1234' }, { internalKey: 'short' }, { scopes: ['desktop'] },
-    { scopes: [] }, { timeoutMs: 0 }, { timeoutMs: 30001 }, { handlersForScope: null }]) {
+    { scopes: [] }, { timeoutMs: 0 }, { timeoutMs: 30001 }, { sshTimeoutMs: 0 }, { sshTimeoutMs: 40001 }, { handlersForScope: null }]) {
     assert.throws(() => createWebInternalHost({ ...options, ...patch }), { message: '内部宿主配置无效' });
   }
 });

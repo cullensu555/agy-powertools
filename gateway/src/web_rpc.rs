@@ -16,6 +16,15 @@ const MAX_RESPONSE_BODY: usize = 1024 * 1024;
 const MAX_HEADERS: usize = 16 * 1024;
 const MAX_FRAMING: usize = 64 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(10);
+const SSH_TIMEOUT: Duration = Duration::from_secs(45);
+
+fn timeout_for_scope(scope: &str) -> Duration {
+    if scope == "ssh_web" {
+        SSH_TIMEOUT
+    } else {
+        TIMEOUT
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
@@ -57,7 +66,7 @@ pub async fn forward(
     body: &[u8],
 ) -> Result<(u16, Vec<u8>), Error> {
     validate_request(origin, authority, scope, body)?;
-    with_timeout(TIMEOUT, async {
+    with_timeout(timeout_for_scope(scope), async {
         let config = tokio::task::spawn_blocking(|| {
             let home = std::env::var_os("HOME").ok_or(Error::Unavailable)?;
             // macOS 的 /var 是系统到 /private/var 的标准别名；先解析 HOME，
@@ -450,6 +459,13 @@ mod tests {
         }
         std::fs::write(&path, vec![b' '; 4097]).unwrap();
         assert!(matches!(read_config(&path), Err(Error::InvalidConfig)));
+    }
+
+    #[test]
+    fn scope_timeout_budgets() {
+        assert_eq!(timeout_for_scope("web"), Duration::from_secs(10));
+        assert_eq!(timeout_for_scope("ssh_web"), Duration::from_secs(45));
+        assert_eq!(timeout_for_scope("desktop"), Duration::from_secs(10));
     }
 
     #[test]

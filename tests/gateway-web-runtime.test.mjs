@@ -4,6 +4,8 @@ import { mkdtemp, mkdir, readFile, writeFile, stat, readdir, rm } from 'node:fs/
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { request } from 'node:http';
+import http2 from 'node:http2';
+import { EventEmitter } from 'node:events';
 import { createGatewayWebRuntime, readGatewayBundle } from '../lib/gateway-web-runtime.mjs';
 
 const deferred = () => {
@@ -25,6 +27,7 @@ async function fixture(t, overrides = {}) {
     home, dataDir, assetDir, appDataDir: join(root, 'app'), settings,
     controller: async input => { calls.controller.push(input); return state; },
     remote: {},
+    readCodeHash: async () => 'fixture-code-v1',
     fetchBundle: async input => { calls.fetch.push(input); return `fixture-main-${input.port}`; },
     buildBundle: async input => {
       calls.build.push(input);
@@ -42,6 +45,37 @@ async function fixture(t, overrides = {}) {
   return { root, home, dataDir, assetDir, runtime, calls, settings, localHandlers,
     setState: value => { state = value; }, setSettings: value => { values = value; } };
 }
+function mockGateway(t, respond, { destroyThrows = false } = {}) {
+  const clients = [];
+  t.mock.method(http2, 'connect', () => {
+    const client = new EventEmitter(), stream = new EventEmitter();
+    client.destroyed = false;
+    stream.rstCode = 0;
+    stream.aborted = false;
+    stream.destroyed = false;
+    client.destroy = () => {
+      client.destroyed = true;
+      if (destroyThrows) throw new Error('fixture-destroy');
+      client.emit('close');
+    };
+    client.request = headers => {
+      assert.equal(headers[':path'], '/main.js');
+      stream.end = () => setImmediate(() => respond(stream, client));
+      return stream;
+    };
+    clients.push(client);
+    return client;
+  });
+  return clients;
+}
+function completeGateway(stream, source, headers = {}) {
+  stream.emit('response', { ':status': 200, ...headers });
+  stream.emit('data', Buffer.isBuffer(source) ? source : Buffer.from(source));
+  stream.emit('end');
+  stream.destroyed = true;
+  stream.emit('close');
+}
+
 async function rpc(config, scope, method, extra = {}) {
   return new Promise((resolve, reject) => {
     const req = request({ socketPath: config.socketPath, path: '/__agy/powertools/rpc', method: 'POST', headers: {
@@ -82,7 +116,7 @@ test('启用后发布私有 UDS 和两个独立目标资源，只向构建器传
   assert.equal((await stat(dirname(config.socketPath))).mode & 0o777, 0o700);
   assert.equal((await stat(config.socketPath)).mode & 0o777, 0o600);
   assert.equal((await stat(configPath)).mode & 0o777, 0o600);
-  assert.deepEqual(f.calls.fetch, [{ port: 18801, token: 'fixture-token' }, { port: 18802, token: 'fixture-token' }]);
+  assert.deepEqual(f.calls.fetch, [{ port: 18801, token: 'fixture-token' }, { port: 18802, token: 'fixture-token', timeoutMs: 60000 }]);
   assert.equal(f.calls.local.length, 0);
   for (const [index, scope] of ['web', 'ssh_web'].entries()) {
     const source = await readFile(join(f.assetDir, `powertools-${scope}.js`), 'utf8');
@@ -102,6 +136,23 @@ test('启用后发布私有 UDS 和两个独立目标资源，只向构建器传
   await assert.rejects(stat(configPath), { code: 'ENOENT' });
   await assert.rejects(stat(dirname(config.socketPath)), { code: 'ENOENT' });
   assert.equal(f.runtime.status().hostReady, false);
+});
+
+test('真实移动 bundle 的 bootstrap 与 nativeSource 来源守卫均兼容 LAN', async t => {
+  const { createMobileBundle } = await import('../lib/mobile-bundle.mjs');
+  const f = await fixture(t, {
+    fetchBundle: async () => 'const MobileReact={};let MobileRoute=()=>{};var MobilePanel=1;',
+    buildBundle: createMobileBundle
+  });
+  f.runtime.enable();
+  await f.runtime.tick();
+  for (const scope of ['web', 'ssh_web']) {
+    const source = await readFile(join(f.assetDir, `powertools-${scope}.js`), 'utf8');
+    assert.equal(source.includes('https://powertools.invalid'), false);
+    assert.equal(source.match(/location\.protocol==="https:"/g)?.length, 2);
+    assert.match(source, /^if\(location\.protocol==="https:"&&window===window\.top\)/);
+    assert.match(source, /if\(location\.protocol==="https:" && window===window\.top/);
+  }
 });
 
 test('内部 RPC 按 scope 绑定本地和 SSH 数据，过滤设置并拒绝危险方法', async t => {
@@ -166,6 +217,19 @@ test('资源只因公开设置、目标、token 或运行状态变化重新构�
   f.setState({ available: true, web: { running: true, port: 18801 }, ssh_web: { running: true, port: 18802, target: 'fixture-host' } });
   await f.runtime.tick();
   assert.equal(f.calls.build.length, 7);
+});
+
+test('运行中的 Powertools 源码哈希变化重建两个资源，未变化不重复构建', async t => {
+  let codeHash = 'fixture-code-v1';
+  const f = await fixture(t, { readCodeHash: async () => codeHash });
+  f.runtime.enable();
+  await f.runtime.tick();
+  assert.equal(f.calls.build.length, 2);
+  codeHash = 'fixture-code-v2';
+  await f.runtime.tick();
+  assert.equal(f.calls.build.length, 4);
+  await f.runtime.tick();
+  assert.equal(f.calls.build.length, 4);
 });
 
 test('网关不可用、legacy 或无运行目标时不创建宿主', async t => {
@@ -275,6 +339,139 @@ test('读取器拒绝无效端口与 cookie 注入，不连接真实网关', () 
   }
 });
 
+test('读取器接受完整 classic 脚本，有无 Content-Length 均严格解码且不执行', async t => {
+  const source = 'const NativeFixture="中文";throw new Error("不能执行");';
+  for (const headers of [{}, { 'content-length': String(Buffer.byteLength(source)) }]) {
+    await t.test(JSON.stringify(headers), async t => {
+      const clients = mockGateway(t, stream => completeGateway(stream, source, headers));
+      assert.equal(await readGatewayBundle({ port: 18801, token: 'fixture' }), source);
+      assert.equal(clients[0].destroyed, true);
+    });
+  }
+});
+
+test('读取器拒绝 HTTP 200 截断、异常流、无效 UTF-8 和非 classic 脚本', async t => {
+  const partial = (stream, client, event) => {
+    stream.emit('response', { ':status': 200 });
+    stream.emit('data', Buffer.from('const NativeFixture=1;'));
+    event(stream, client);
+  };
+  const cases = [
+    ['语法截断', stream => completeGateway(stream, 'const NativeFixture=()=>{')],
+    ['长度不符', stream => completeGateway(stream, 'const NativeFixture=1;', { 'content-length': '100' })],
+    ['长度非法', stream => completeGateway(stream, 'const NativeFixture=1;', { 'content-length': 'invalid' })],
+    ['UTF-8 截断', stream => completeGateway(stream, Buffer.concat([Buffer.from('//'), Buffer.from([0xe4, 0xb8])]))],
+    ['module 不支持', stream => completeGateway(stream, 'import value from "fixture";')],
+    ['stream reset 带 end', (stream, client) => partial(stream, client, stream => { stream.rstCode = 8; stream.emit('end'); stream.emit('close'); })],
+    ['aborted 带 end', (stream, client) => partial(stream, client, stream => { stream.aborted = true; stream.emit('aborted'); stream.emit('end'); stream.emit('close'); })],
+    ['stream close 未 end', (stream, client) => partial(stream, client, stream => stream.emit('close'))],
+    ['client close 未 end', (stream, client) => partial(stream, client, (_, client) => client.emit('close'))],
+    ['stream error', (stream, client) => partial(stream, client, stream => stream.emit('error', new Error('fixture-stream')))],
+    ['client error', (stream, client) => partial(stream, client, (_, client) => client.emit('error', new Error('fixture-client')))],
+    ['destroyed 带 end', (stream, client) => partial(stream, client, stream => { stream.destroyed = true; stream.emit('end'); stream.emit('close'); })],
+    ['end 后 reset', (stream, client) => partial(stream, client, stream => { stream.emit('end'); stream.rstCode = 8; stream.emit('close'); })],
+    ['end 后 client error', (stream, client) => partial(stream, client, (stream, client) => { stream.emit('end'); client.emit('error', new Error('fixture-client')); stream.emit('close'); })],
+    ['end 后 client close', (stream, client) => partial(stream, client, (stream, client) => { stream.emit('end'); client.emit('close'); stream.emit('close'); })],
+    ['client destroyed 带 end', (stream, client) => partial(stream, client, (stream, client) => { client.destroyed = true; stream.emit('end'); stream.emit('close'); })],
+    ['非 200', stream => { stream.emit('response', { ':status': 404 }); stream.emit('end'); stream.emit('close'); }]
+  ];
+  for (const [name, respond] of cases) await t.test(name, async t => {
+    mockGateway(t, respond);
+    await assert.rejects(readGatewayBundle({ port: 18801, token: 'fixture', timeoutMs: 1000 }), /无法读取目标网页组件/);
+  });
+  await t.test('destroy 异常', async t => {
+    mockGateway(t, stream => completeGateway(stream, 'const NativeFixture=1;'), { destroyThrows: true });
+    await assert.rejects(readGatewayBundle({ port: 18801, token: 'fixture' }), /无法读取目标网页组件/);
+  });
+});
+
+test('截断、超时和 error 下载不覆盖资源或缓存 stamp，下一轮重试完整脚本', async t => {
+  for (const failure of ['截断', '超时', 'error']) await t.test(failure, async t => {
+    let attempts = 0;
+    mockGateway(t, (stream, client) => {
+      if (++attempts > 1) { completeGateway(stream, 'const NativeFixture=1;'); return; }
+      stream.emit('response', { ':status': 200 });
+      stream.emit('data', Buffer.from('const NativeFixture=()=>{'));
+      if (failure === '截断') { stream.emit('end'); stream.emit('close'); }
+      if (failure === 'error') client.emit('error', new Error('fixture-failure'));
+    });
+    const f = await fixture(t, { fetchBundle: options => readGatewayBundle({ ...options, timeoutMs: 30 }) });
+    f.setState({ available: true, web: { running: true, port: 18801 } });
+    await mkdir(f.assetDir, { recursive: true });
+    const asset = join(f.assetDir, 'powertools-web.js');
+    await writeFile(asset, 'fixture-existing-resource');
+    f.runtime.enable();
+    await assert.rejects(f.runtime.tick(), /网页资源生成失败/);
+    assert.equal(await readFile(asset, 'utf8'), 'fixture-existing-resource');
+    assert.deepEqual(await readdir(f.assetDir), ['powertools-web.js']);
+    assert.equal(f.calls.build.length, 0);
+    assert.deepEqual(f.runtime.status().scopes, []);
+    await f.runtime.tick();
+    assert.equal(attempts, 2);
+    assert.equal(f.calls.build.length, 1);
+    assert.match(await readFile(asset, 'utf8'), /const NativeFixture=1/);
+    assert.deepEqual(f.runtime.status().scopes, ['web']);
+    await f.runtime.tick();
+    assert.equal(attempts, 2);
+  });
+});
+
+test('网页 SSH bridge 独立预算、延迟创建和 stop 幂等关闭，外部 bridge 不归 runtime 所有', async t => {
+  let creates = 0, closes = 0;
+  const bridge = { close: async () => { closes++; } };
+  const f = await fixture(t, { remote: undefined, createRemoteBridge: options => {
+    creates++;
+    assert.deepEqual(options, { connectTimeoutMs: 10000, requestTimeoutMs: 25000 });
+    return bridge;
+  } });
+  f.runtime.enable();
+  await f.runtime.tick();
+  assert.equal(creates, 0);
+  assert.deepEqual(f.calls.build.map(input => input.scope), ['web', 'ssh_web']);
+  const config = JSON.parse(await readFile(join(f.dataDir, 'web-host.json'), 'utf8'));
+  await rpc(config, 'web', 'state');
+  assert.equal(creates, 0);
+  await rpc(config, 'ssh_web', 'state');
+  await rpc(config, 'ssh_web', 'state');
+  assert.equal(creates, 1);
+  assert.equal(f.calls.remote[0].remote, bridge);
+  await Promise.all([f.runtime.stop(), f.runtime.stop()]);
+  assert.equal(closes, 1);
+  const external = await fixture(t, { remote: bridge });
+  external.runtime.enable();
+  await external.runtime.tick();
+  const externalConfig = JSON.parse(await readFile(join(external.dataDir, 'web-host.json'), 'utf8'));
+  await rpc(externalConfig, 'ssh_web', 'state');
+  await external.runtime.stop();
+  assert.equal(closes, 1);
+});
+
+test('stop 后未完成的 SSH scope 查询不能新建 bridge', async t => {
+  const waiting = deferred(), release = deferred();
+  let block = false, creates = 0, handlersForScope;
+  const f = await fixture(t, {
+    remote: undefined,
+    controller: async () => {
+      if (block) { waiting.resolve(); await release.promise; }
+      return { available: true, web: { running: true, port: 18801 }, ssh_web: { running: true, port: 18802, target: 'fixture-host' } };
+    },
+    createInternalHost: options => {
+      handlersForScope = options.handlersForScope;
+      return { start: async () => {}, stop: async () => {} };
+    },
+    createRemoteBridge: () => { creates++; return { close: async () => {} }; }
+  });
+  f.runtime.enable();
+  await f.runtime.tick();
+  block = true;
+  const read = assert.rejects(handlersForScope('ssh_web'), /已停用/);
+  await waiting.promise;
+  await f.runtime.stop();
+  release.resolve();
+  await read;
+  assert.equal(creates, 0);
+});
+
 test('native 集成手机开关独立且延迟 import，打包明确包含 runtime 所需模块', async () => {
   const native = await readFile(new URL('../lib/native-host.mjs', import.meta.url), 'utf8');
   assert.match(native, /join\(dataDir, 'web-managed\.json'\)/);
@@ -282,7 +479,7 @@ test('native 集成手机开关独立且延迟 import，打包明确包含 runti
   assert.match(native, /await import\('\.\/gateway-web-runtime\.mjs'\)/);
   assert.match(native, /setInterval\(webRuntimeTick, 5000\)/);
   assert.match(native, /await webRuntimePending/);
-  assert.match(native, /appDataDir: getAppDataDir\(\), settings, controller: gatewayController, remote/);
+  assert.match(native, /appDataDir: getAppDataDir\(\), settings, controller: gatewayController\s*\n/);
   const packaging = await readFile(new URL('../lib/package.mjs', import.meta.url), 'utf8');
   for (const name of ['gateway-web-runtime.mjs', 'mobile-bundle.mjs', 'web-internal-host.mjs', 'web-remote-data-handlers.mjs', 'web-ui-settings.mjs', 'vendor/qrcode.cjs']) {
     assert.ok(packaging.includes(`'lib/${name}'`));

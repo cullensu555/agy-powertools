@@ -118,8 +118,41 @@ pub fn owned_by_current_installation(live: &Live) -> bool {
     if live.current { return true; }
     if !live.running && !live.starting { return false; }
     match (sys::pid_exe(live.pid), std::env::current_exe().ok()) {
-        (Some(path), Some(current)) => std::path::Path::new(&path) == current,
+        (Some(path), Some(current)) => installation_owns_executable(std::path::Path::new(&path), &current),
         _ => false,
+    }
+}
+
+fn installation_owns_executable(process_exe: &std::path::Path, current_exe: &std::path::Path) -> bool {
+    if process_exe == current_exe { return true; }
+    let Some(home) = std::env::var_os("HOME") else { return false; };
+    let backups = PathBuf::from(home).join(".gemini/antigravity/plugin_data/agy-powertools/backups");
+    let Ok(relative) = process_exe.strip_prefix(&backups) else { return false; };
+    let components: Vec<_> = relative.components().collect();
+    // 安装器会将正在运行的旧目录移入随机备份；只认固定结构和安装回执，
+    // 不按进程名或任意包含 powertools 的路径放行。
+    if components.len() != 5 || components[1].as_os_str() != "plugin"
+        || components[2].as_os_str() != "gateway" || components[3].as_os_str() != "bin"
+        || components[4].as_os_str() != "agyhub" { return false; }
+    let backup_id = components[0].as_os_str().to_string_lossy();
+    if backup_id.len() != 36 || !backup_id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') { return false; }
+    let receipt = backups.join(components[0].as_os_str()).join("plugin/.agy-install.json");
+    let Ok(bytes) = std::fs::read(receipt) else { return false; };
+    if bytes.len() > 1024 * 1024 { return false; }
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return false; };
+    value["id"] == "agy-powertools" && value["files"].as_array().map(|files|
+        files.iter().any(|file| file["path"] == "gateway/bin/agyhub")).unwrap_or(false)
+}
+
+#[cfg(test)]
+mod ownership_tests {
+    use super::*;
+    #[test]
+    fn exact_installation_is_owned_but_legacy_app_is_not() {
+        let current = std::path::Path::new("/installation/gateway/bin/agyhub");
+        assert!(installation_owns_executable(current, current));
+        assert!(!installation_owns_executable(std::path::Path::new("/Applications/AgyHub.app/Contents/MacOS/agyhub"), current));
+        assert!(!installation_owns_executable(std::path::Path::new("/unrelated/powertools/gateway/bin/agyhub"), current));
     }
 }
 

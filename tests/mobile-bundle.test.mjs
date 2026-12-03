@@ -43,7 +43,7 @@ test('移动bundle实际复用nativeSource和原生圆环，按目标bundle提�
   const ui = readFileSync(new URL('../lib/native-ui.js', import.meta.url), 'utf8');
   assert.ok(bundle.source.includes(ui));
   assert.ok(bundle.source.includes('__agyResolveNativeBindings(["MobileReact","MobileRoute","MobilePanel"])'));
-  assert.ok(bundle.source.includes('globalThis.__agyWebHostTransport={"endpoint":"/__agy/powertools/rpc"}'));
+  assert.ok(bundle.source.includes('globalThis.__agyWebHostTransport={"endpoint":"/__agy/powertools/rpc","scope":"web"}'));
   assert.ok(bundle.source.includes('!globalThis.createFileRoute'));
   for (const value of ['secret-user', 'secret-pass', 'private-proxy', 'private-ssh', 'secret-token', 'private-target', 'private-model']) assert.ok(!bundle.source.includes(value), value);
   new Script(bundle.source);
@@ -59,6 +59,12 @@ test('移动bundle实际复用nativeSource和原生圆环，按目标bundle提�
   assert.equal(retry.length, 1);
   assert.equal(retry[0].delay, 100);
   assert.equal(awaitingRoute.__agyPowertools, undefined);
+});
+
+test('移动 bootstrap scope 由构建配置显式给出，不由目标源码推导', async () => {
+  const bundle = await createMobileBundle({ origin, scope: 'ssh_web', targetBundleSource: 'const MobileReact={};' });
+  assert.ok(bundle.source.includes('globalThis.__agyWebHostTransport={"endpoint":"/__agy/powertools/rpc","scope":"ssh_web"}'));
+  await assert.rejects(createMobileBundle({ origin, scope: 'desktop', targetBundleSource: 'const A=1;' }), /范围无效/);
 });
 
 test('移动bundle拒绝非固定HTTPS来源与缺失目标声明', async () => {

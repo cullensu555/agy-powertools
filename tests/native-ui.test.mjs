@@ -35,6 +35,139 @@ function page(ready = false) {
   return { context, document, nodes, callbacks, node };
 }
 
+function historyPage({ web = true, truncated = true } = {}) {
+  const calls = [], timers = new Map();
+  let timerId = 0, now = 1000, mountHook = () => {};
+  const context = vm.createContext({
+    Date: { now: () => now }, Number, Map, Promise, Error, JSON,
+    globalThis: null, webHostConfig: { scope: 'web' }, webHostError: null,
+    webHost: web ? raw => { calls.push(JSON.parse(raw)); } : null,
+    __agyPowertoolsHost: raw => { calls.push(JSON.parse(raw)); },
+    t: value => value, requestTimeoutMs: () => 10000, windowStartedAtMs: 1,
+    sequence: 0, pending: new Map(), state: { conversationId: 'a', turnsTruncated: truncated, turns: [{ stepIndexStart: 1000, stepIndexEnd: 1009 }], requests: [{ id: 'latest' }], totalTurnCount: 500 },
+    disposed: false, location: { pathname: '/c/a' },
+    currentId: () => context.location.pathname.slice(3),
+    adapter: { fiber: response => response.fiber }, HU: metadata => metadata.index,
+    setTimeout: (fn, ms) => { timers.set(++timerId, { fn, ms }); return timerId; },
+    clearTimeout: id => timers.delete(id), mount: () => mountHook(),
+    mountTimer: null, pendingDeferredMount: false, isUserInteracting: () => false
+  });
+  context.globalThis = context;
+  const transport = source.slice(source.indexOf('    const request = (method'), source.indexOf("    let settingsError = ''"));
+  const history = source.slice(source.indexOf('    const historyTurns = '), source.indexOf('    const ACTION_EXCLUDED = '));
+  const schedule = source.slice(source.indexOf('    const scheduleMount = '), source.indexOf('    const flushDeferredMount = '));
+  vm.runInContext(`${transport}\n${history}\n${schedule}\nglobalThis.api = { turnFor, resetHistoryTurns, request, historyTurns, historyQueued, historyInflight, historyFailures };`, context);
+  return {
+    context, calls, timers, api: context.api,
+    response: (index, input = true) => ({ fiber: { memoizedProps: { container: { steps: [{ metadata: { index }, step: { case: input ? 'userInput' : 'output' } }] } } } }),
+    reply: (call, turn, extra = {}) => context.__agyPowertoolsReceive(call.id, { conversationId: call.conversationId, turns: turn ? [turn] : [], ...extra }),
+    flush: () => new Promise(resolve => setImmediate(resolve)),
+    tick: ms => { now += ms; },
+    repaint: hook => { mountHook = hook; for (const [id, timer] of timers) if (timer.ms === 80) { timers.delete(id); timer.fn(); } },
+    switch: id => { context.location.pathname = `/c/${id}`; context.api.resetHistoryTurns(id); context.state = { ...context.state, conversationId: id }; }
+  };
+}
+
+test('原 UI 滚动到缺失旧 step 按需补取安全轮 DTO，不覆盖全会话统计或递归拉取', async () => {
+  const p = historyPage(), original = p.context.state;
+  assert.ok(p.api.turnFor(p.response(1000)));
+  assert.equal(p.calls.length, 0);
+  assert.equal(p.api.turnFor(p.response(4)), null);
+  p.api.turnFor(p.response(4));
+  assert.equal(p.calls.length, 1);
+  assert.equal(p.calls[0].turnStepIndex, 4);
+  assert.equal(p.calls[0].knownRev, undefined);
+  p.reply(p.calls[0], { stepIndexStart: 4, stepIndexEnd: 9, turnNumber: 2, outputTokens: 42, toolCalls: [{ secret: 'hidden' }], toolGroups: ['hidden'], userInput: 'hidden', models: ['model'] }, { requests: [{ id: 'old' }], totalTurnCount: 1 });
+  await p.flush();
+  const turn = p.api.turnFor(p.response(7, false));
+  assert.equal(turn.outputTokens, 42);
+  assert.equal(turn.userInput, undefined);
+  assert.equal(turn.toolCalls.length, 0);
+  assert.equal(turn.toolGroups.length, 0);
+  assert.equal(p.context.state, original);
+  assert.equal(original.totalTurnCount, 500);
+  assert.equal(original.requests[0].id, 'latest');
+  p.repaint(() => { p.api.turnFor(p.response(4)); p.api.turnFor(p.response(20)); });
+  assert.equal(p.calls.length, 1, '响应重绘不触发新旧轮补取');
+  p.api.turnFor(p.response(20));
+  assert.equal(p.calls.length, 2, '下一次原 UI 遍历才补取新需求');
+  for (const settings of [{ web: false }, { truncated: false }]) {
+    const desktop = historyPage(settings);
+    desktop.api.turnFor(desktop.response(4));
+    assert.equal(desktop.calls.length, 0);
+  }
+});
+
+test('旧轮补取限制并发队列，切会话隔离迟到响应并复用全局请求序号', async () => {
+  const p = historyPage();
+  for (let i = 0; i < 80; i++) p.api.turnFor(p.response(i));
+  assert.equal(p.calls.length, 2);
+  assert.equal(p.api.historyQueued.size, 32);
+  p.context.location.pathname = '/c/b';
+  assert.equal(p.api.turnFor(p.response(1000)), null, '路由切换尚未采用新 state 时不可读取旧会话轮');
+  p.switch('b');
+  assert.equal(p.api.historyQueued.size, 0);
+  p.api.turnFor(p.response(0));
+  assert.equal(p.calls.length, 2, '旧会话在途请求仍计入总并发');
+  p.reply(p.calls[0], { stepIndexStart: 0, stepIndexEnd: 0, outputTokens: 111 });
+  await p.flush();
+  assert.equal(p.calls.length, 3);
+  assert.equal(p.calls[2].conversationId, 'b');
+  assert.equal(p.api.historyTurns.size, 0);
+  p.reply(p.calls[2], { stepIndexStart: 0, stepIndexEnd: 0, outputTokens: 222 });
+  await p.flush();
+  assert.equal(p.api.turnFor(p.response(0)).outputTokens, 222);
+  const other = p.api.request('settings.get');
+  p.context.__agyPowertoolsReceive(p.calls.at(-1).id, {});
+  await other;
+  assert.deepEqual(p.calls.map(call => call.id), [1, 2, 3, 4]);
+  p.switch('a');
+  assert.equal(p.api.historyTurns.size, 0);
+  assert.equal(p.api.turnFor(p.response(0)), null);
+  p.context.disposed = true; p.api.resetHistoryTurns(); p.api.historyInflight.clear();
+  p.reply(p.calls[1], { stepIndexStart: 1, stepIndexEnd: 1 });
+  await p.flush();
+  assert.equal(p.api.historyTurns.size, 0);
+});
+
+test('旧轮失败与缺失退避，重复原 UI 渲染不洪泛，LRU 保持 200 轮上限', async () => {
+  const p = historyPage();
+  p.api.turnFor(p.response(1));
+  p.reply(p.calls[0], null, { ok: false });
+  await p.flush();
+  for (let i = 0; i < 100; i++) p.api.turnFor(p.response(1));
+  assert.equal(p.calls.length, 1);
+  assert.equal(p.timers.size, 0, '失败不自动重绘或轮询');
+  p.tick(30000);
+  p.api.turnFor(p.response(1));
+  p.reply(p.calls[1], null);
+  await p.flush();
+  p.tick(30000);
+  p.api.turnFor(p.response(1));
+  assert.equal(p.calls.length, 2, '二次失败退避增加至 60 秒');
+  p.tick(30000);
+  for (let i = 2; i < 204; i++) {
+    p.api.turnFor(p.response(i));
+    p.reply(p.calls.at(-1), { stepIndexStart: i, stepIndexEnd: i });
+    await p.flush();
+    if (i === 201) p.api.turnFor(p.response(2));
+  }
+  assert.equal(p.api.historyTurns.size, 200);
+  assert.ok(p.api.historyTurns.has(2), '读取缓存更新 LRU');
+  assert.equal(p.api.historyTurns.has(3), false);
+  assert.equal(p.api.historyTurns.has(4), false);
+});
+
+test('UI 请求预算只延长明确 SSH 网页配置，桌面和本地默认保持 10 秒', () => {
+  const expression = source.match(/const effectiveTimeout = (.+);/)[1];
+  for (const [webHost, scope, timeoutMs, expected] of [
+    [null, 'ssh_web', undefined, 10000], [() => {}, 'web', undefined, 10000],
+    [() => {}, 'ssh_web', undefined, 50000], [() => {}, 'ssh_web', 5, 5]
+  ]) {
+    assert.equal(vm.runInNewContext(expression, { webHost, webHostConfig: { scope }, timeoutMs, method: 'dashboard', requestTimeoutMs: () => 10000 }), expected);
+  }
+});
+
 test('new-document injection waits for head and body and initializes exactly once', () => {
   const p = page();
   vm.runInContext(source, p.context);
@@ -61,6 +194,26 @@ test('already-loaded injection initializes without waiting and disposes cleanly'
   assert.equal(p.context.__agyPowertools, undefined);
   assert.equal(p.document.documentElement.hasAttribute('data-agy-keep-outline'), false);
   assert.ok(p.nodes.every(n => !n.isConnected));
+});
+
+test('上下文与会话统计跨端统一字号，不修改圆环、触摸布局或图表', () => {
+  const p = page(true);
+  vm.runInContext(source, p.context);
+  const css = p.nodes.find(el => el.dataset?.agyDensityStyle === '')?.textContent || '';
+  const block = css.slice(css.indexOf('/* 两个详情弹层跨端统一字号'), css.indexOf('[data-testid="agy-composer-quota-popover"]'));
+  assert.doesNotMatch(block, /@media/);
+  assert.match(block, /font-size:13px;line-height:1\.45/);
+  assert.match(block, /:is\(\.text-compact,\.text-sm,\.text-base\)\{font-size:13px!important;line-height:1\.45!important\}/);
+  assert.match(block, /\[data-testid="agy-session-stats"\] > :first-child\{font-size:14px!important\}/);
+  for (const rule of block.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]+)\}/g)) {
+    assert.match(rule[1], /\[data-testid="agy-(?:context|stats)-popup"\]/);
+    assert.doesNotMatch(rule[1], /svg|circle|canvas|agy-.*trigger|agy-spark/);
+    const properties = rule[2].split(';').filter(Boolean).map(declaration => declaration.split(':')[0]);
+    assert.ok(properties.every(property => ['font-size', 'line-height', '-webkit-text-size-adjust', 'text-size-adjust'].includes(property)));
+  }
+  assert.match(css, /\.agy-spark-head\{[^}]*font-size:11px;line-height:1\.35/);
+  assert.match(source, /h\(Ring, \{ percent: ringPercent \}\)/);
+  p.context.__agyPowertools.dispose();
 });
 
 function fontPage(initial = {}) {

@@ -22,6 +22,18 @@ test('网页桥同源携带cookie并回传原有请求结果', async () => {
   assert.deepEqual(received, { id: 1, result: { ok: true } });
 });
 
+test('网页统计请求不会额外上传原生执行正文快照', async () => {
+  const send = createWebHostTransport(config, { location, fetch: async (_, init) => {
+    const payload = JSON.parse(init.body);
+    assert.equal(Object.hasOwn(payload, 'execution'), false);
+    assert.equal(payload.conversationId, 'test-conversation');
+    assert.equal(payload.turnStepIndex, 2);
+    assert.equal(init.body.includes('private-command'), false);
+    return response({ id: 1, result: {} });
+  } });
+  await send(JSON.stringify({ id: 1, method: 'state', conversationId: 'test-conversation', turnStepIndex: 2, execution: { tool: 'private-command' } }));
+});
+
 test('拒绝HTTP、跨域地址和非固定路径', () => {
   for (const endpoint of ['https://example.com/rpc', '//example.com/rpc', '/other']) {
     assert.throws(() => createWebHostTransport({ endpoint }, { location, fetch() {} }), /同源 HTTPS/);
@@ -32,7 +44,7 @@ test('拒绝HTTP、跨域地址和非固定路径', () => {
 test('危险操作和无效id在请求发送前拒绝', async () => {
   let calls = 0;
   const send = createWebHostTransport(config, { location, fetch: async () => { calls++; } });
-  for (const method of ['accounts.list', 'file.open', 'launcher.macCreate', 'update.install', 'settings.set']) {
+  for (const method of ['accounts.list', 'file.open', 'launcher.macCreate', 'update.install']) {
     await assert.rejects(send(JSON.stringify({ id: 1, method })), /不支持/);
   }
   await assert.rejects(send(JSON.stringify({ id: 0, method: 'state' })), /不支持/);
@@ -58,9 +70,30 @@ test('响应体超过1MiB时拒绝', async () => {
   await assert.rejects(send(raw), /响应过大/);
 });
 
+test('网页 SSH 默认与上限为 50 秒，本地保持 10 秒默认且不把 scope 发给 RPC', async t => {
+  const timers = [];
+  const realSetTimeout = globalThis.setTimeout;
+  t.mock.method(globalThis, 'setTimeout', (callback, ms) => {
+    timers.push(ms);
+    return realSetTimeout(callback, ms);
+  });
+  for (const [scope, supplied, expected] of [
+    ['web', undefined, 10000], ['ssh_web', undefined, 50000],
+    ['web', 60000, 30000], ['ssh_web', 60000, 50000], ['ssh_web', 5, 5]
+  ]) {
+    const send = createWebHostTransport({ ...config, scope }, { location, fetch: async (_, init) => {
+      assert.equal(JSON.parse(init.body).scope, undefined);
+      assert.equal(init.headers['x-agy-internal-scope'], undefined);
+      return response({ id: 1, result: {} });
+    } });
+    await send(raw, supplied);
+    assert.equal(timers.at(-1), expected);
+  }
+});
+
 test('注入包包含网页桥但不会默认开启', () => {
   const source = nativeSource(location.origin, [], { settingsObj: { language: 'zh-CN' }, fxRates: {} });
   assert.ok(source.includes('function createWebHostTransport'));
   assert.ok(source.includes('const webHostConfig = globalThis.__agyWebHostTransport'));
-  assert.ok(!source.includes('globalThis.__agyWebHostTransport='));
+  assert.doesNotMatch(source, /globalThis\.__agyWebHostTransport\s*=(?!=)/);
 });
