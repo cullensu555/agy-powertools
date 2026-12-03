@@ -2,6 +2,7 @@ import {mkdirSync,writeFileSync} from 'node:fs';
 import {dirname,resolve,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {collectPackage,encodePackage,releaseName,sha256} from '../lib/package.mjs';
+import './build-gateway.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..'),out=resolve(process.argv[2]||join(root,'dist'));
 const bundle=collectPackage(root),bytes=encodePackage(bundle),name=releaseName(bundle.version);

@@ -1,16 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { collectPackage, sha256 } from '../lib/package.mjs';
+import { collectPackage, sha256, writePackage } from '../lib/package.mjs';
 import { atomicJson, installationPaths, installPlugin, resolveWindowsSidecarNodeCommand } from '../lib/lifecycle.mjs';
 
 const FORBIDDEN_DOT_RE = /[\u00b7\u2022\u2027\u30fb]/;
 const repoRoot = resolve('.');
 const bundle = collectPackage(repoRoot);
 const noopStop = async () => {};
+
+test('融合安装包包含网关许可且内核安装后可执行，不带构建目录', () => {
+  const paths = new Set(bundle.files.map(file => file.path));
+  assert.ok(paths.has('gateway/LICENSE'));
+  assert.ok(![...paths].some(path => path.startsWith('gateway/target/')));
+  if (!paths.has('gateway/bin/agyhub')) return;
+  const destination = mkdtempSync(join(tmpdir(), 'pt-gateway-package-'));
+  writePackage(bundle, destination);
+  const binary = join(destination, 'gateway', 'bin', 'agyhub');
+  assert.equal(statSync(binary).mode & 0o111, 0o111);
+  const result = spawnSync(binary, ['version'], { encoding: 'utf8', timeout: 3000 });
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /^agyhub /);
+});
 
 function createSandbox(homeName = 'home') {
   const root = mkdtempSync(join(tmpdir(), 'agy-pack-'));

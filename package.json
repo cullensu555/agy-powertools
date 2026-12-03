@@ -17,9 +17,11 @@
     "preview:native": "node scripts/native-preview.mjs",
     "build:calendar": "node scripts/build-calendar.mjs",
     "uninstall:local": "node scripts/uninstall.mjs",
+    "build:gateway": "node scripts/build-gateway.mjs",
     "build:release": "node scripts/build-release.mjs"
   },
   "dependencies": {
+    "qrcode-generator": "1.4.4",
     "react-day-picker": "10.0.2"
   },
   "devDependencies": {

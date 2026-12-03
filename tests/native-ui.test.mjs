@@ -82,7 +82,8 @@ function fontPage(initial = {}) {
   p.context.__agyPanels = value => { env = value; return { dispose() {} }; };
   p.context.__agyNativeAdapter.installPage = () => true;
   p.context.__agyInitialSettings = stored;
-  p.context.__agyPowertoolsHost = raw => {
+  p.context.__agyPowertoolsHost = function(raw) {
+    assert.equal(arguments.length, 1, 'CDP binding requires exactly one string argument');
     const req = JSON.parse(raw);
     if (req.method === 'settings.set') { writes.push(req.settings); stored = { ...stored, ...req.settings }; }
     queueMicrotask(() => p.context.__agyPowertoolsReceive(req.id, req.method.startsWith('settings.') ? stored : {}));

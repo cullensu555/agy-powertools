@@ -7,3 +7,8 @@ scripts/verify-*.mjs
 
 # 本机字体验证记录，不提交或发布
 docs/local-font/
+
+# 网关构建产物与本机运行数据不进入公开仓库
+/gateway/target/
+/gateway/bin/
+/gateway/.agyhub/
