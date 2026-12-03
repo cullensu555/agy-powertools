@@ -12,18 +12,23 @@ const repoRoot = resolve('.');
 const bundle = collectPackage(repoRoot);
 const noopStop = async () => {};
 
-test('融合安装包包含网关许可且内核安装后可执行，不带构建目录', () => {
+test('融合安装包包含纯 JS 网关与许可且安装后可执行，不带 Rust 构建目录或二进制', () => {
   const paths = new Set(bundle.files.map(file => file.path));
   assert.ok(paths.has('gateway/LICENSE'));
+  assert.ok(paths.has('lib/gateway-cli.mjs'));
+  assert.ok(paths.has('lib/gateway-server.mjs'));
   assert.ok(![...paths].some(path => path.startsWith('gateway/target/')));
-  if (!paths.has('gateway/bin/agyhub')) return;
+  assert.ok(![...paths].some(path => path.startsWith('gateway/bin/')));
   const destination = mkdtempSync(join(tmpdir(), 'pt-gateway-package-'));
-  writePackage(bundle, destination);
-  const binary = join(destination, 'gateway', 'bin', 'agyhub');
-  assert.equal(statSync(binary).mode & 0o111, 0o111);
-  const result = spawnSync(binary, ['version'], { encoding: 'utf8', timeout: 3000 });
-  assert.equal(result.status, 0);
-  assert.match(result.stdout, /^agyhub /);
+  try {
+    writePackage(bundle, destination);
+    const cli = join(destination, 'lib', 'gateway-cli.mjs');
+    const result = spawnSync(process.execPath, [cli, 'version'], { encoding: 'utf8', timeout: 5000 });
+    assert.equal(result.status, 0);
+    assert.match(result.stdout, /^agyhub /);
+  } finally {
+    rmSync(destination, { recursive: true, force: true });
+  }
 });
 
 function createSandbox(homeName = 'home') {
