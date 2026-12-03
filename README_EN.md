@@ -287,6 +287,11 @@ The extensions listed below are maintained and distributed independently by comm
 
 ## Changelog
 
+### v2.20.2
+
+**Mobile Root Certificate Setup UX**
+- `inject` Rebuilt the bottom banner in web sessions to handle iOS Safari's `isSecureContext` quirk after "Visit this website", clearly explaining why trusting the local root CA matters, providing a one-tap **Download root CA** button (no manual `/__agy/ca.crt` typing), and opening a platform-specific step-by-step installation modal right after tapping download
+
 ### v2.20.1
 
 **First-Time Web Access Experience Fixes**

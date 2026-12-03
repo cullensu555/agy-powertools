@@ -62,6 +62,10 @@ test('inject: HTML 注入仅在可用时加载同源 /__agy/powertools.js，绝�
   assert.ok(patched.includes('"csrfToken":"tok-local-1"'));
   assert.ok(patched.includes('window.__AGY_GATEWAY__ = true'));
   assert.ok(patched.includes('data-agy-gateway'));
+  // 底部浮层自带一键下载根证书按钮与点击后的安装步骤弹窗（同时兜底 iOS Safari）
+  assert.ok(patched.includes('href="/__agy/ca.crt"'));
+  assert.ok(patched.includes('showCertGuideModal'));
+  assert.ok(patched.includes('证书信任设置'));
 
   for (const legacy of ['agy-usage-indicator', 'agy-pricing', '__AGY_USAGE__', '__AGY_ZH_INSTALL__']) {
     assert.equal(patched.includes(legacy), false);
