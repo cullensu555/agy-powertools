@@ -287,6 +287,13 @@ The extensions listed below are maintained and distributed independently by comm
 
 ## Changelog
 
+### v2.20.1
+
+**First-Time Web Access Experience Fixes**
+- `web` Auto-activate the web Powertools host (`web-managed.json`) and build `powertools-web.js` immediately when enabling Web Access (and automatically for existing users who already enabled the gateway), fixing missing Powertools UI in browser sessions on fresh installs
+- `ui` Sync Web Access switches strictly to live running/starting state instead of default config flags, eliminating the false-ON switch with no URL on fresh installs
+- `cert` Add a one-click **Install certificate** button (`gateway.trustCert`) in the untrusted-CA banner to install and trust the local root CA automatically (macOS Keychain / Windows CurrentUser Root store)
+
 ### v2.20.0
 
 **New: Mobile / Browser Web Access (Pure Node.js HTTPS/HTTP2 Gateway)**

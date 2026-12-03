@@ -85,7 +85,52 @@ test('网页访问设置位于账号与网络的代理下方，宿主命令已�
   const host = readFileSync(new URL('../lib/native-host.mjs', import.meta.url), 'utf8');
   assert.ok(host.includes('reply = await gatewayController(request)'));
   assert.ok(host.includes("join(pluginDir, 'lib', 'gateway-cli.mjs')"));
+  assert.ok(host.includes("'gateway.trustCert'"));
+  assert.ok(host.includes("atomicWriteFile(webManagedPath, JSON.stringify({ enabled: true }))"));
   assert.equal(host.includes("join(pluginDir, 'gateway', 'bin', 'agyhub')"), false);
+});
+
+test('gateway.trustCert 转发 trust-cert --json 并给足密码确认超时', async () => {
+  const seen = [];
+  const controller = createGatewayController({
+    run: async (args, timeoutMs) => {
+      seen.push({ args, timeoutMs });
+      return { ok: true, trusted: true };
+    }
+  });
+  const res = await controller({ method: 'gateway.trustCert' });
+  assert.deepEqual(res, { ok: true, trusted: true });
+  assert.deepEqual(seen[0].args, ['trust-cert', '--json']);
+  assert.ok(seen[0].timeoutMs >= 180000);
+});
+
+test('隔离渲染网页访问组件：未运行时开关不为假开态，未信任证书显示一键安装按钮', async () => {
+  const panels = readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
+  const start = panels.indexOf('    function WebAccessSection(){');
+  const end = panels.indexOf('    function NetworkProxySection', start);
+  const state = [{ available: true, caTrusted: false, web: { enabled: true, running: false, url: '' }, ssh_web: { enabled: false, running: false, url: '' } }, [], '', false, '', {}, ''];
+  const calls = [];
+  let index = 0;
+  const context = vm.createContext({
+    R: { useState: () => { const i = index++; return [state[i], next => { state[i] = typeof next === 'function' ? next(state[i]) : next; }]; }, useEffect() {} },
+    h: (type, props, ...children) => ({ type, props, children }),
+    Uy: 'native-button', XP: 'native-switch', UP: 'native-row', TP: 'native-card', Select: 'native-select', section: (label, node) => node,
+    text: zh => zh, URL, navigator: { clipboard: { writeText: async () => {} } },
+    env: { request: async (method, payload, timeoutMs) => { calls.push({ method, payload, timeoutMs }); return { ok: true, trusted: true }; } },
+    setInterval, clearInterval, confirm: () => false
+  });
+  const tree = vm.runInContext(panels.slice(start, end) + '\nWebAccessSection()', context);
+  const nodes = [];
+  const walk = node => { if (Array.isArray(node)) { node.forEach(walk); return; } if (node && typeof node === 'object') { nodes.push(node); (node.children || []).forEach(walk); if (node.props?.rightElement) walk(node.props.rightElement); } };
+  walk(tree);
+  const toggleWeb = nodes.find(node => node.props?.['data-testid'] === 'agy-web-toggle-web');
+  assert.equal(toggleWeb.props.checked, false);
+  const installBtn = nodes.find(node => node.type === 'native-button' && node.children?.includes('安装本机证书'));
+  assert.ok(installBtn);
+  installBtn.props.onClick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls[0].method, 'gateway.trustCert');
+  assert.ok(calls[0].timeoutMs >= 180000);
 });
 
 test('隔离渲染网页访问组件，启停发送固定命令并显示证书入口', async () => {
