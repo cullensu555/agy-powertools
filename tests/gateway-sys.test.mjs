@@ -149,9 +149,16 @@ test('matchesGatewayProcess 严格区分大小写并兼容 Rust 二进制与 Nod
   assert.equal(matchesGatewayProcess('/Applications/AgyHub.app/Contents/MacOS/AgyHub'), false);
   assert.equal(matchesGatewayProcess('/usr/bin/node', '/usr/bin/node /tmp/other.mjs'), false);
 
-  // 新 Node 网关进程
+  // 新 Node 网关进程（含 Electron ELECTRON_RUN_AS_NODE=1 的 Antigravity Helper）
   assert.equal(matchesGatewayProcess('/opt/node/bin/node', '/opt/node/bin/node /app/lib/gateway-cli.mjs start-web'), true);
   assert.equal(matchesGatewayProcess('/opt/agy-node', '/opt/agy-node /app/gateway/bin/agyhub.mjs --port 18898'), true);
+  assert.equal(
+    matchesGatewayProcess(
+      '/Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper',
+      '/Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper /app/lib/gateway-cli.mjs run',
+    ),
+    true,
+  );
   // 非 node 可执行文件带同名参数不误判
   assert.equal(matchesGatewayProcess('/usr/bin/cat', '/usr/bin/cat /app/lib/gateway-cli.mjs'), false);
 });
