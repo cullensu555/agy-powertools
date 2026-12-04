@@ -8,6 +8,10 @@ scripts/verify-*.mjs
 # 本机字体验证记录，不提交或发布
 docs/local-font/
 
+# 对外沟通草稿（issue/PR 正文、给上游的说明）。不提交、不打包：
+# docs/ 整个目录会进发布包，所以这类草稿一律放 .research/ 下，别放 docs/。
+docs/issue-*.md
+
 # 网关构建产物与本机运行数据不进入公开仓库
 /gateway/target/
 /gateway/bin/
