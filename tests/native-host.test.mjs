@@ -12,7 +12,7 @@ const fileMethods = ['open', 'openWithList', 'openWith', 'reveal', 'copy', 'path
 const pasteBinding = '__agyPowertoolsPasteHost';
 const pasteMethod = 'file.savePastedText';
 
-async function startHost(t, { evaluateProbe, platform = process.platform, env = {}, settings = {}, options = {} }) {
+async function startHost(t, { evaluateProbe, evaluate, platform = process.platform, env = {}, settings = {}, options = {} }) {
   const dataDir = mkdtempSync(join(tmpdir(), 'agy-host-security-'));
   const portFile = join(dataDir, 'DevToolsActivePort');
   const localFile = join(dataDir, 'Downloads sample.png');
@@ -43,7 +43,7 @@ async function startHost(t, { evaluateProbe, platform = process.platform, env = 
     parseSessionData: () => ({}),
     ...options,
     onStatus() {},
-    discover: async () => [],
+    discover: options.discover ?? (async () => []),
     connect: async () => ({
       socket: { addEventListener() {}, close() { closed = true; } },
       onEvent(fn) { receive = fn; },
@@ -59,6 +59,10 @@ async function startHost(t, { evaluateProbe, platform = process.platform, env = 
           runInNewContext(params.expression, {
             __agyPowertoolsReceive: (id, value) => replies.set(id, JSON.parse(JSON.stringify(value)))
           });
+        }
+        if (method === 'Runtime.evaluate' && typeof evaluate === 'function') {
+          const handled = evaluate(params);
+          if (handled !== false && handled !== undefined) return { result: { value: handled } };
         }
         return { result: { value: false } };
       }
@@ -178,6 +182,34 @@ test('CDP retries the hub probe before installing its binding and preserves loca
   initialized = true;
   assert.equal((await state.rpc('file.path')).path, state.localFile);
   assert.equal((await state.rpc('file.attach')).mode, 'media');
+});
+
+test('page fallback pins /main.js to the probed Hub and preserves cache validators', async t => {
+  let fallbackFetch, request;
+  await startHost(t, {
+    evaluateProbe: () => ({ result: { value: { isHub: true } } }),
+    options: {
+      discover: async (_, opts) => {
+        fallbackFetch = opts.fallbackFetch;
+        return [];
+      }
+    },
+    evaluate({ expression }) {
+      if (!expression.startsWith('fetch(')) return false;
+      return runInNewContext(expression, {
+        fetch: async (url, init) => {
+          request = new Request(url, init);
+          return new Response(null, { status: 304 });
+        }
+      });
+    }
+  });
+  const result = await fallbackFetch(origin, { 'If-None-Match': '"v1"' });
+  assert.equal(result.status, 304);
+  assert.equal(request.url, origin + '/main.js');
+  assert.equal(request.mode, 'same-origin');
+  assert.equal(request.redirect, 'error');
+  assert.equal(request.headers.get('If-None-Match'), '"v1"');
 });
 
 test('CDP closes rejected or unavailable hub probes without binding or injection', async t => {
