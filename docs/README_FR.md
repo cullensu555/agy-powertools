@@ -318,6 +318,17 @@ Les extensions ci-dessous sont maintenues et publiées indépendamment par des a
 
 ## Historique des versions
 
+### v2.20.7
+
+**Correctif de compatibilité (important)**
+- **Prise en charge d'Antigravity 2.40** : corrige la disparition complète de l'interface Powertools après la mise à niveau vers Antigravity 2.40. Trois causes racines : la cible de débogage de la fenêtre principale est passée de `https://127.0.0.1:<port>` à `http://127.0.0.1:58658`, si bien que l'ancienne détection limitée à `https:` ne trouvait plus la fenêtre ; depuis 2.39 le client encapsule son script principal dans une Closure IIFE, les symboles internes ne sont donc plus exposés sur `globalThis`, et cette version ajoute le pont de portée manquant ; la version 2.40 ayant reconditionné le bundle, les signatures de symboles ont changé et l'analyse des liaisons est mise à jour.
+- **Intégrité du paquet** : corrige la construction qui omettait `ui/office-vendor-entry.js`, dont l'absence casse l'aperçu Office.
+
+**Également corrigé**
+- La section d'accès web reçoit les traductions de 28 chaînes dans 10 langues ; la documentation reçoit un guide thaï et des notes sur les thèmes.
+
+> Les versions 2.20.4 à 2.20.6 suivent l'amont ; voir les notes de version amont.
+
 ### v2.20.6
 
 **Nouveautés**

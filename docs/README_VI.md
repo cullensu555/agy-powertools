@@ -318,6 +318,17 @@ Các tiện ích dưới đây do tác giả cộng đồng duy trì và phát h
 
 ## Lịch sử phiên bản
 
+### v2.20.7
+
+**Sửa lỗi tương thích (quan trọng)**
+- **Hỗ trợ Antigravity 2.40**: Khắc phục tình trạng giao diện Powertools biến mất hoàn toàn sau khi nâng cấp lên Antigravity 2.40. Có ba nguyên nhân gốc: đích gỡ lỗi của cửa sổ chính đổi từ `https://127.0.0.1:<port>` sang `http://127.0.0.1:58658`, nên cách dò trước đây chỉ khớp `https:` không bao giờ tìm thấy cửa sổ; từ 2.39 ứng dụng bọc tập lệnh chính trong Closure IIFE nên các ký hiệu nội bộ không còn được công bố trên `globalThis`, bản này bổ sung cầu nối phạm vi còn thiếu; 2.40 đóng gói lại nên chữ ký ký hiệu thay đổi, đồng thời cập nhật bước quét liên kết.
+- **Đầy đủ gói cài**: Sửa lỗi bản dựng bỏ sót `ui/office-vendor-entry.js`, thiếu tệp này sẽ làm hỏng phần xem trước Office.
+
+**Cũng đã sửa**
+- Phần truy cập web được bổ sung bản dịch 28 chuỗi cho 10 ngôn ngữ; tài liệu có thêm hướng dẫn tiếng Thái và ghi chú về giao diện.
+
+> Các phiên bản 2.20.4 đến 2.20.6 là nội dung đồng bộ từ upstream; xem ghi chú phát hành của upstream.
+
 ### v2.20.6
 
 **Tính năng mới**

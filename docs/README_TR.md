@@ -318,6 +318,17 @@ Aşağıdaki uzantılar topluluk yazarları tarafından bağımsız olarak geli�
 
 ## Sürüm Notları
 
+### v2.20.7
+
+**Uyumluluk düzeltmesi (önemli)**
+- **Antigravity 2.40 desteği**: Antigravity 2.40'a yükseltme sonrası Powertools arayüzünün tamamen kaybolması giderildi. Üç kök neden: ana pencerenin hata ayıklama hedefi `https://127.0.0.1:<port>` yerine `http://127.0.0.1:58658` oldu, bu nedenle yalnızca `https:` arayan eski algılama pencereyi hiç bulamıyordu; 2.39'dan beri istemci ana betiğini Closure IIFE içine alıyor ve iç semboller artık `globalThis` üzerinde yayımlanmıyor, bu sürüm eksik kapsam köprüsünü ekliyor; 2.40 paketi yeniden paketlediği için sembol imzaları değişti ve bağlama taraması güncellendi.
+- **Paket bütünlüğü**: Derlemenin `ui/office-vendor-entry.js` dosyasını atlaması düzeltildi; bu dosya eksik olduğunda Office önizlemesi bozuluyordu.
+
+**Ayrıca düzeltildi**
+- Web erişimi bölümüne 28 metnin 10 dilde çevirisi eklendi; belgelere Tayca kılavuz ve tema notları eklendi.
+
+> 2.20.4 ile 2.20.6 arası upstream senkronizasyonudur; ayrıntılar için upstream sürüm notlarına bakın.
+
 ### v2.20.6
 
 **Yeni özellikler**

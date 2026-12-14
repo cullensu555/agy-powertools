@@ -287,6 +287,17 @@ The extensions listed below are maintained and distributed independently by comm
 
 ## Changelog
 
+### v2.20.7
+
+**Compatibility fix (important)**
+- **Antigravity 2.40 support**: Fixes Powertools UI disappearing entirely after upgrading to Antigravity 2.40. Three root causes: the main window debug target moved from `https://127.0.0.1:<port>` to `http://127.0.0.1:58658`, so the previous `https:`-only match could never locate the window; since 2.39 the client wraps its main script in a Closure IIFE so internal symbols are no longer exposed on `globalThis`, and this release adds the missing scope bridge; 2.40 repackaged the bundle so symbol signatures changed, and the binding scan is updated accordingly.
+- **Package completeness**: Fixes the build omitting `ui/office-vendor-entry.js`, whose absence breaks Office preview.
+
+**Also fixed**
+- Web access section gains translations for 28 strings across 10 languages; documentation gains a Thai guide and theme notes.
+
+> 2.20.4 through 2.20.6 track upstream; see the upstream release notes.
+
 ### v2.20.3
 - **Improved**: Refined per-platform root CA guidance in the web gateway: Android / desktop browsers probe real TLS trust via `/__agy/sw-probe.js` and auto-hide the banner once trusted; iOS Safari shows a gentle bottom guide with "Download Root CA / View Steps / Already Installed" that stays hidden once dismissed or opened as a standalone Home Screen PWA; added live certificate probe status to `/__agy/diag`.
 - **Fixed**: Fixed an unhandled `'error'` event in `gateway-proxy.mjs` when a client cancels an upstream request before the error listener is attached.

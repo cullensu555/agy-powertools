@@ -318,6 +318,17 @@ Die folgenden Erweiterungen werden unabhängig von Community-Autoren gepflegt un
 
 ## Changelog
 
+### v2.20.7
+
+**Kompatibilitätskorrektur (wichtig)**
+- **Antigravity 2.40 Unterstützung**: Behebt das vollständige Verschwinden der Powertools-Oberfläche nach dem Upgrade auf Antigravity 2.40. Drei Ursachen: Das Debug-Ziel des Hauptfensters wechselte von `https://127.0.0.1:<port>` zu `http://127.0.0.1:58658`, sodass die bisherige Prüfung nur auf `https:` das Fenster nie fand; seit 2.39 verpackt der Client sein Hauptskript in eine Closure-IIFE, interne Symbole liegen nicht mehr auf `globalThis`, und diese Version ergänzt die fehlende Scope-Brücke; 2.40 hat das Bundle neu gepackt, wodurch sich Symbolsignaturen änderten, und die Bindungssuche wurde entsprechend aktualisiert.
+- **Paketvollständigkeit**: Behebt, dass der Build `ui/office-vendor-entry.js` ausließ, dessen Fehlen die Office-Vorschau bricht.
+
+**Ebenfalls behoben**
+- Der Webzugriff-Abschnitt erhält Übersetzungen für 28 Zeichenketten in 10 Sprachen; die Dokumentation erhält eine thailändische Anleitung und Theme-Hinweise.
+
+> 2.20.4 bis 2.20.6 folgen dem Upstream; siehe die Upstream-Release-Notes.
+
 ### v2.20.6
 
 **Neue Funktionen**

@@ -318,6 +318,17 @@ Las extensiones siguientes son mantenidas y publicadas de forma independiente po
 
 ## Registro de cambios
 
+### v2.20.7
+
+**Corrección de compatibilidad (importante)**
+- **Compatibilidad con Antigravity 2.40**: corrige la desaparición total de la interfaz de Powertools tras actualizar a Antigravity 2.40. Tres causas: el destino de depuración de la ventana principal pasó de `https://127.0.0.1:<port>` a `http://127.0.0.1:58658`, por lo que la detección anterior limitada a `https:` nunca encontraba la ventana; desde 2.39 el cliente envuelve su script principal en una Closure IIFE y los símbolos internos ya no se exponen en `globalThis`, así que esta versión añade el puente de ámbito que faltaba; 2.40 reempaquetó el bundle y las firmas de símbolos cambiaron, por lo que se actualizó el escaneo de enlaces.
+- **Integridad del paquete**: corrige que la compilación omitiera `ui/office-vendor-entry.js`, cuya ausencia rompe la vista previa de Office.
+
+**También corregido**
+- La sección de acceso web recibe traducciones de 28 cadenas en 10 idiomas; la documentación recibe una guía en tailandés y notas de temas.
+
+> De 2.20.4 a 2.20.6 corresponden a la sincronización con el upstream; consulta sus notas de versión.
+
 ### v2.20.6
 
 **Nuevas funciones**
