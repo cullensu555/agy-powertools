@@ -401,9 +401,12 @@ test('About displays localized release notes, falls back to English section, and
   assert.equal(ui2.calls.some(c => c.method === 'update.localizeNotes'), false);
 });
 
-function createUpdateBannerHarness({ settings, onHost }) {
+function createUpdateBannerHarness({ settings, onHost, pathname = '/c/conv-upd-test', onWindowOpen, onNavigate }) {
   const source = readFileSync(new URL('../lib/native-ui.js', import.meta.url), 'utf8');
   const intervals = [];
+  const timeouts = [];
+  const openedUrls = [];
+  const navigated = [];
   const makeEl = tag => ({
     tagName: tag.toUpperCase(),
     dataset: {},
@@ -434,12 +437,13 @@ function createUpdateBannerHarness({ settings, onHost }) {
     querySelector: () => null,
     querySelectorAll: () => []
   });
+  const head = makeEl('head');
   const body = makeEl('body');
   let capturedEnv = null;
   const ctx = vm.createContext({
     document: {
       readyState: 'complete',
-      head: makeEl('head'),
+      head,
       body,
       documentElement: { toggleAttribute() {}, removeAttribute() {}, setAttribute() {}, style: { setProperty() {}, removeProperty() {} } },
       createElement: tag => makeEl(tag),
@@ -447,9 +451,16 @@ function createUpdateBannerHarness({ settings, onHost }) {
       querySelector: () => null,
       querySelectorAll: () => []
     },
-    window: { addEventListener() {}, removeEventListener() {} },
+    window: {
+      addEventListener() {},
+      removeEventListener() {},
+      open: (url, target, features) => {
+        openedUrls.push({ url, target, features });
+        return onWindowOpen?.(url, target, features);
+      }
+    },
     navigator: { userAgent: 'Antigravity/2.36.0' },
-    location: { pathname: '/c/conv-upd-test' },
+    location: { pathname },
     AbortController,
     React: { createElement: () => null, Fragment: 'fragment', useSyncExternalStore: (_, g) => g() },
     ReactDOM: { createRoot: () => ({ render() {}, unmount() {} }) },
@@ -459,6 +470,12 @@ function createUpdateBannerHarness({ settings, onHost }) {
     __agyNativeAdapter: {
       wrap: el => el,
       installPage: () => true,
+      router: () => ({
+        navigate: opts => {
+          navigated.push(opts);
+          return onNavigate?.(opts);
+        }
+      }),
       executionState: () => ({ conversationId: 'conv-upd-test', status: 1 }),
       runningConversationIds: () => [],
       capabilities: () => ({}),
@@ -472,7 +489,8 @@ function createUpdateBannerHarness({ settings, onHost }) {
     MutationObserver: class { observe() {} disconnect() {} },
     setInterval: (fn, ms) => { const item = { fn, ms, cleared: false }; intervals.push(item); return intervals.length; },
     clearInterval: id => { if (intervals[id - 1]) intervals[id - 1].cleared = true; },
-    setTimeout: () => 1, clearTimeout() {}
+    setTimeout: (fn, ms) => timeouts.push({ fn, ms, cleared: false }),
+    clearTimeout: id => { if (timeouts[id - 1]) timeouts[id - 1].cleared = true; }
   });
   vm.runInContext(source, ctx);
   const walk = (node, pred) => {
@@ -483,8 +501,222 @@ function createUpdateBannerHarness({ settings, onHost }) {
   };
   const collectText = node => !node ? '' : (node.textContent || '') + (node.children || []).map(collectText).join(' ');
   const activeBanner = () => body.children.filter(c => c.dataset?.testid === 'agy-update-prompt-banner' && c.isConnected).at(-1) || null;
-  return { ctx, intervals, walk, collectText, activeBanner, env: () => capturedEnv };
+  const activeProxyBanner = () => body.children.filter(c => c.dataset?.testid === 'agy-proxy-prompt-banner' && c.isConnected).at(-1) || null;
+  return { ctx, head, body, intervals, timeouts, openedUrls, navigated, walk, collectText, activeBanner, activeProxyBanner, env: () => capturedEnv };
 }
+
+async function automaticUpdateHarness(t, { pathname, running = false, respond } = {}) {
+  const settings = { enabled: true, autoCheckUpdates: true, autoInstallUpdates: true, updateChannel: 'stable' };
+  const release = { status: 'available', version: '2.99.0', canInstall: true, channel: 'stable', releaseUrl: 'https://github.com/test/repo/releases/latest' };
+  const calls = [];
+  const ui = createUpdateBannerHarness({
+    settings, pathname,
+    onHost(msg, reply) {
+      calls.push(msg);
+      if (respond?.(msg, reply)) return;
+      if (msg.method === 'settings.set') Object.assign(settings, msg.settings);
+      if (msg.method === 'settings.get' || msg.method === 'settings.set') reply({ ...settings });
+      else if (msg.method === 'update.autoCheck') reply({ ...release });
+      else if (msg.method === 'update.install') reply({ status: 'preparing', version: msg.version });
+      else reply({});
+    }
+  });
+  t.after(() => ui.ctx.__agyPowertools?.dispose());
+  ui.ctx.__agyNativeAdapter.runningConversationIds = () => running ? ['running'] : [];
+  await tick();
+  return {
+    ...ui, release, settings,
+    installs: () => calls.filter(msg => msg.method === 'update.install'),
+    polls: () => ui.intervals.filter(timer => timer.ms === 900 && !timer.cleared),
+    action: name => ui.walk(ui.activeBanner(), node => node.dataset?.testid === `agy-update-banner-${name}`),
+    async idle() {
+      running = false;
+      ui.intervals.find(timer => timer.ms === 2000 && !timer.cleared).fn();
+      await tick();
+    },
+    async expire(ms) {
+      const timer = ui.timeouts.find(item => item.ms === ms && !item.cleared);
+      assert.ok(timer, `expected active ${ms} ms timeout`);
+      timer.cleared = true;
+      timer.fn();
+      await tick();
+    }
+  };
+}
+
+test('#582 disabling automatic checks cancels a queued update but keeps manual installation available', async t => {
+  const ui = await automaticUpdateHarness(t, { running: true });
+  await ui.env().checkForUpdateNotice();
+  assert.ok(ui.action('install'));
+  await ui.env().change({ autoCheckUpdates: false });
+  await ui.idle();
+  assert.equal(ui.ctx.__agyPowertools.settings.autoInstallUpdates, true);
+  assert.equal(ui.installs().length, 0);
+  ui.action('install').listeners.get('click')[0]();
+  await tick();
+  assert.equal(ui.installs().length, 1);
+  assert.equal(ui.installs()[0].automatic, undefined);
+  assert.equal(ui.installs()[0].attemptId, undefined);
+  assert.ok(ui.action('close'));
+});
+
+test('#582 a home window accepts remote preferences even when an older settings reply arrives later', async t => {
+  let initial;
+  const ui = await automaticUpdateHarness(t, { pathname: '/', running: true, respond(msg, reply) {
+    if (msg.method === 'settings.get') { initial = reply; return true; }
+  } });
+  await ui.env().checkForUpdateNotice();
+  await ui.ctx.__agyPowertools.syncSettings({ autoInstallUpdates: false });
+  initial({ ...ui.settings });
+  await tick();
+  await ui.idle();
+  assert.equal(ui.ctx.__agyPowertools.settings.autoInstallUpdates, false);
+  assert.equal(ui.installs().length, 0);
+  assert.ok(ui.action('install'));
+  await ui.ctx.__agyPowertools.syncSettings({ updateChannel: 'beta', autoCheckUpdates: false });
+  assert.equal(ui.activeBanner(), null);
+  assert.equal(ui.env().updateNotice(), null);
+});
+
+test('#582 idle refresh applies the latest session settings before starting a queued update', async t => {
+  let disable = false;
+  const ui = await automaticUpdateHarness(t, { running: true, respond(msg, reply) {
+    if (disable && msg.method === 'state') {
+      reply({ conversationId: msg.conversationId, settings: { ...ui.settings, autoCheckUpdates: false } });
+      return true;
+    }
+  } });
+  await ui.env().checkForUpdateNotice();
+  disable = true;
+  await ui.idle();
+  assert.equal(ui.ctx.__agyPowertools.settings.autoCheckUpdates, false);
+  assert.equal(ui.installs().length, 0);
+  assert.ok(ui.action('install'));
+});
+
+test('#582 cross-major and unverifiable releases retain the appropriate manual action', async t => {
+  const ui = await automaticUpdateHarness(t);
+  ui.release.version = '3.0.0';
+  await ui.env().checkForUpdateNotice();
+  assert.ok(ui.action('install'));
+  Object.assign(ui.release, { version: '2.99.0', canInstall: false });
+  await ui.env().checkForUpdateNotice();
+  assert.equal(ui.action('install'), null);
+  assert.ok(ui.action('release'));
+  assert.doesNotMatch(ui.collectText(ui.activeBanner()), /支持热更新/);
+  assert.equal(ui.installs().length, 0);
+});
+
+test('#582 switching off during preflight returns to the manual action without stopping an accepted job', async t => {
+  let acknowledge;
+  const ui = await automaticUpdateHarness(t, { respond(msg, reply) {
+    if (msg.method === 'update.install') { acknowledge = reply; return true; }
+  } });
+  await ui.env().checkForUpdateNotice();
+  await ui.ctx.__agyPowertools.syncSettings({ autoCheckUpdates: false });
+  acknowledge({ status: 'skipped' });
+  await ui.idle();
+  assert.equal(ui.polls().length, 0);
+  assert.equal(ui.installs().length, 1);
+  assert.ok(ui.action('install'));
+  await ui.ctx.__agyPowertools.syncSettings({ autoCheckUpdates: true });
+  await tick();
+  assert.equal(ui.installs().length, 2);
+  assert.notEqual(ui.installs()[0].attemptId, ui.installs()[1].attemptId);
+  acknowledge({ status: 'preparing' });
+  await tick();
+  await ui.ctx.__agyPowertools.syncSettings({ autoInstallUpdates: false });
+  assert.equal(ui.polls().length, 1);
+  assert.ok(ui.action('close'));
+  assert.equal(ui.action('install'), null);
+});
+
+test('#582 a late acceptance after 18 seconds starts just one poll and never resubmits the installation', async t => {
+  let acknowledge;
+  const probes = [];
+  const ui = await automaticUpdateHarness(t, { respond(msg, reply) {
+    if (msg.method === 'update.install') { acknowledge = reply; return true; }
+    if (msg.method === 'update.status') {
+      probes.push(msg.attemptId);
+      reply({ status: 'completed', version: '2.99.0', attemptId: 'another-window' });
+      return true;
+    }
+  } });
+  await ui.env().checkForUpdateNotice();
+  const [install] = ui.installs();
+  assert.equal(install.automatic, true);
+  assert.equal(install.channel, 'stable');
+  assert.match(install.attemptId, /^[a-z0-9-]{1,64}$/);
+  await ui.expire(18000);
+  assert.deepEqual(probes, [install.attemptId]);
+  assert.equal(ui.polls().length, 0);
+  assert.equal(ui.env().updateInstallState().status, 'preparing');
+  assert.equal(await ui.env().installAvailableUpdate(install.version), null);
+  acknowledge({ status: 'preparing' });
+  await tick();
+  await ui.idle();
+  assert.equal(ui.polls().length, 1);
+  ui.polls()[0].fn();
+  await tick();
+  assert.equal(ui.env().updateInstallState().status, 'preparing', 'ignore completion from another window');
+  assert.equal(ui.polls().length, 1);
+  assert.equal(ui.installs().length, 1);
+  assert.equal(ui.timeouts.some(timer => timer.ms === 30000 && !timer.cleared), false);
+});
+
+test('#582 matching status recovers a missing acknowledgement and a late reply cannot rewind progress', async t => {
+  let acknowledge, status = 'downloading';
+  const probes = [];
+  const ui = await automaticUpdateHarness(t, { respond(msg, reply) {
+    if (msg.method === 'update.install') { acknowledge = reply; return true; }
+    if (msg.method === 'update.status') {
+      probes.push(msg.attemptId);
+      reply({ status, version: '2.99.0', attemptId: msg.attemptId });
+      return true;
+    }
+  } });
+  await ui.env().checkForUpdateNotice();
+  await ui.expire(18000);
+  assert.equal(ui.env().updateInstallState().status, 'downloading');
+  acknowledge({ status: 'preparing' });
+  await tick();
+  assert.equal(ui.env().updateInstallState().status, 'downloading');
+  assert.equal(ui.polls().length, 1);
+  status = 'completed';
+  ui.polls()[0].fn();
+  await tick();
+  assert.equal(ui.env().updateNotice().status, 'current');
+  assert.equal(ui.polls().length, 0);
+  assert.equal(ui.installs().length, 1);
+  assert.deepEqual(probes, Array(2).fill(ui.installs()[0].attemptId));
+  ui.release.version = '3.0.0';
+  await ui.env().checkForUpdateNotice();
+  assert.ok(ui.action('install'), 'an earlier completion must not hide the next manual update');
+  assert.match(ui.action('version').textContent, /3\.0\.0/);
+  assert.equal(ui.installs().length, 1);
+});
+
+test('#582 missing acceptance fails only after the last check rejects stale or unscoped status', async t => {
+  let probes = 0;
+  const ui = await automaticUpdateHarness(t, { respond(msg, reply) {
+    if (msg.method === 'update.install') return true;
+    if (msg.method === 'update.status') {
+      reply(++probes === 1 ? { status: 'completed', version: '2.99.0' }
+        : { status: 'completed', version: '2.98.0', attemptId: msg.attemptId });
+      return true;
+    }
+  } });
+  await ui.env().checkForUpdateNotice();
+  await ui.expire(18000);
+  assert.equal(ui.env().updateInstallState().status, 'preparing');
+  await ui.expire(30000);
+  await ui.idle();
+  assert.equal(probes, 2);
+  assert.equal(ui.env().updateInstallState().status, 'failed');
+  assert.ok(ui.action('install'));
+  assert.equal(ui.installs().length, 1);
+  assert.equal(ui.polls().length, 0);
+});
 
 test('update.status failure does not stall on Preparing and autoInstallUpdates still surfaces failure banner (Issue #177)', async () => {
   const settings = { enabled: true, autoCheckUpdates: true, autoInstallUpdates: true, language: 'zh-CN' };
@@ -495,7 +727,7 @@ test('update.status failure does not stall on Preparing and autoInstallUpdates s
       if (msg.method === 'settings.get') reply({ ...settings });
       else if (msg.method === 'update.autoCheck') reply({ status: 'available', version: '2.99.0', canInstall: true, dismissedVersion: '', releaseUrl: 'https://github.com/test/repo/releases/tag/v2.99.0' });
       else if (msg.method === 'update.install') reply({ status: 'preparing', version: msg.version });
-      else if (msg.method === 'update.status') reply(statusReply);
+      else if (msg.method === 'update.status') reply({ ...statusReply, attemptId: msg.attemptId });
       else if (msg.method === 'update.dismiss') reply({ status: 'available', version: '2.99.0', dismissedVersion: msg.version });
       else reply({});
     }
@@ -957,4 +1189,138 @@ test('Settings search matches updateChannel keywords without rendering empty sea
     assert.equal(find(tree, 'agy-settings-search-empty'), null, `query "${query}" must not show empty search state`);
     assert.ok(find(tree, 'agy-setting-row-updateChannel'), `query "${query}" must show updateChannel row in About`);
   }
+});
+
+test('floating banners and onboarding overlays opt out of Electron window drag region and handle Release notes on unauthenticated /onboarding', async () => {
+  const settings = { enabled: true, autoCheckUpdates: true, autoInstallUpdates: false, language: 'zh-CN' };
+  let autoCheckReply = {
+    status: 'available',
+    version: '2.99.0',
+    canInstall: true,
+    dismissedVersion: '',
+    releaseUrl: 'https://github.com/WhiteBr1ck/agy-powertools/releases/tag/v2.99.0'
+  };
+  let proxyReply = { mismatch: false };
+  const h = createUpdateBannerHarness({
+    settings,
+    pathname: '/onboarding',
+    onHost(msg, reply) {
+      if (msg.method === 'settings.get') reply({ ...settings });
+      else if (msg.method === 'update.autoCheck') reply(autoCheckReply);
+      else if (msg.method === 'update.install') reply({ status: 'preparing', version: msg.version });
+      else if (msg.method === 'update.dismiss') reply({ ...autoCheckReply, dismissedVersion: msg.version });
+      else if (msg.method === 'proxy.status') reply(proxyReply);
+      else reply({});
+    }
+  });
+  await tick();
+
+  // 1. Shared CSS and update banner inline style must declare -webkit-app-region:no-drag and app-region:no-drag
+  const styleText = h.head.children.map(el => el.textContent || '').join('\n');
+  assert.match(styleText, /\[data-testid="agy-update-prompt-banner"\][^{]*\{[^}]*-webkit-app-region:\s*no-drag/i);
+  assert.match(styleText, /\[data-testid="agy-proxy-prompt-banner"\][^{]*\{[^}]*-webkit-app-region:\s*no-drag/i);
+  assert.match(styleText, /\[data-testid="agy-auth-screen-recovery"\][^{]*\{[^}]*-webkit-app-region:\s*no-drag/i);
+
+  await h.env().checkForUpdateNotice({ force: true });
+  await tick();
+  const banner = h.activeBanner();
+  assert.ok(banner, 'update banner should render on /onboarding');
+  const bannerStyle = banner.getAttribute('style') || '';
+  assert.match(bannerStyle, /-webkit-app-region:\s*no-drag/i, 'update banner must opt out of Electron drag region');
+  assert.match(bannerStyle, /(?:^|;)app-region:\s*no-drag/i, 'update banner must declare standard app-region:no-drag');
+
+  // 2. Clicking Release notes on /onboarding opens the safe HTTPS releaseUrl externally without navigating to gated /powertools or hiding the banner
+  const notesBtn = h.walk(banner, n => n.dataset?.testid === 'agy-update-banner-notes');
+  assert.ok(notesBtn, 'Release notes button should remain visible on /onboarding when canInstall + releaseUrl are present');
+  for (const fn of notesBtn.listeners.get('click') || []) fn();
+  await tick();
+  assert.equal(h.navigated.length, 0, 'must not navigate to gated /powertools while on /onboarding');
+  assert.equal(h.openedUrls.length, 1);
+  assert.equal(h.openedUrls[0].url, autoCheckReply.releaseUrl);
+  assert.equal(h.activeBanner(), banner, 'banner must stay visible after opening external release notes on /onboarding');
+
+  // 3. When canInstall is false on /onboarding, avoid duplicate Release notes button next to View release
+  autoCheckReply = { ...autoCheckReply, canInstall: false };
+  await h.env().checkForUpdateNotice({ force: true });
+  await tick();
+  const nonInstallBanner = h.activeBanner();
+  assert.ok(nonInstallBanner);
+  assert.equal(h.walk(nonInstallBanner, n => n.dataset?.testid === 'agy-update-banner-notes'), null, 'omit duplicate Release notes when View release is already shown on /onboarding');
+  assert.ok(h.walk(nonInstallBanner, n => n.dataset?.testid === 'agy-update-banner-release'));
+
+  // 4. Unsafe releaseUrl on /onboarding must be rejected
+  autoCheckReply = { ...autoCheckReply, canInstall: true, releaseUrl: 'javascript:alert(1)' };
+  await h.env().checkForUpdateNotice({ force: true });
+  await tick();
+  const unsafeBanner = h.activeBanner();
+  assert.ok(unsafeBanner);
+  assert.equal(h.walk(unsafeBanner, n => n.dataset?.testid === 'agy-update-banner-notes'), null, 'omit Release notes on /onboarding when releaseUrl is unsafe');
+
+  // 5. Once authenticated (leaving /onboarding), Release notes resumes opening /powertools settings
+  autoCheckReply = { ...autoCheckReply, canInstall: true, releaseUrl: 'https://github.com/WhiteBr1ck/agy-powertools/releases/tag/v2.99.0' };
+  h.ctx.location.pathname = '/c/conv-signed-in';
+  await h.env().checkForUpdateNotice({ force: true });
+  await tick();
+  const signedInBanner = h.activeBanner();
+  assert.ok(signedInBanner);
+  const signedInNotesBtn = h.walk(signedInBanner, n => n.dataset?.testid === 'agy-update-banner-notes');
+  assert.ok(signedInNotesBtn);
+  for (const fn of signedInNotesBtn.listeners.get('click') || []) fn();
+  await tick();
+  assert.deepEqual(h.navigated.map(entry => ({ ...entry })), [{ to: '/powertools' }]);
+  assert.equal(h.activeBanner(), null, 'banner hides when navigating to /powertools after sign-in');
+
+  // 6. Proxy banner on /onboarding also opts out of Electron drag region
+  h.ctx.location.pathname = '/onboarding';
+  proxyReply = { mismatch: true, reason: 'not-applied', configuredDisplayUrl: 'http://127.0.0.1:7890' };
+  await h.env().loadProxyStatus();
+  await tick();
+  const proxyBanner = h.activeProxyBanner();
+  assert.ok(proxyBanner, 'proxy banner should render on /onboarding');
+  const proxyStyle = proxyBanner.getAttribute('style') || '';
+  assert.match(proxyStyle, /-webkit-app-region:\s*no-drag/i, 'proxy banner must opt out of Electron drag region');
+  assert.match(proxyStyle, /(?:^|;)app-region:\s*no-drag/i, 'proxy banner must declare standard app-region:no-drag');
+
+  h.ctx.__agyPowertools.dispose();
+});
+
+test('PreviousAccountRecovery and ModalFrame backdrop opt out of Electron window drag region on /onboarding', () => {
+  const styles = [];
+  const React = {
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+    Fragment: 'fragment',
+    useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}],
+    useEffect() {},
+    useSyncExternalStore: (_, get) => get()
+  };
+  const context = vm.createContext({
+    React,
+    document: {
+      createElement: () => ({ dataset: {}, remove() {}, set textContent(v) { styles.push(v); } }),
+      head: { append() {} },
+      body: {}
+    },
+    URL,
+    setInterval: () => 1,
+    clearInterval() {},
+    UP: 'row', TP: 'card', VP: 'section', Uy: 'button', k0: 'disclosure', dq: 'icon'
+  });
+  vm.runInContext(readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8'), context);
+  const panels = context.__agyPanels({
+    version: '2.19.20',
+    project: { name: 'Agy Powertools' },
+    t: v => v,
+    options: () => ({ language: 'zh-CN' }),
+    subscribe: () => () => {},
+    revision: () => 1,
+    switchingInProgress: () => false,
+    isTurnRunning: () => false,
+    switchAccount: async () => {},
+    request: async () => ({})
+  });
+  const tree = panels.PreviousAccountRecovery({ account: { id: 'acc-1', email: 'a@example.com' } });
+  assert.equal(tree.props['data-testid'], 'agy-auth-screen-recovery');
+  assert.equal(tree.props.style.WebkitAppRegion, 'no-drag');
+  assert.equal(tree.props.style.appRegion, 'no-drag');
+  assert.match(styles.join('\n'), /\.pt-acct-modal-backdrop\{[^}]*-webkit-app-region:\s*no-drag/i);
 });

@@ -177,7 +177,7 @@ function createSidecarDomSandbox(html, { fetchImpl, clock = Date }) {
     return el;
   };
   for (const id of [
-    'dot', 'state-text', 'title', 'desc', 'compat-box', 'primary-actions', 'relaunch-btn',
+    'dot', 'state-text', 'title', 'desc', 'compat-box', 'primary-actions', 'reenable-btn', 'relaunch-btn',
     'copy-cmd-btn', 'copy-diag-btn', 'cmd-box', 'mac-auto-relaunch-row', 'mac-auto-relaunch-title',
     'mac-auto-relaunch-desc', 'mac-auto-relaunch-toggle', 'feedback', 'update-box',
     'check-update-btn', 'install-update-btn', 'download-link', 'update-feedback', 'update-notes'
@@ -194,11 +194,26 @@ function createSidecarDomSandbox(html, { fetchImpl, clock = Date }) {
 
   const timeouts = [];
   const intervals = [];
+  function eventTarget() {
+    const listeners = new Map();
+    return {
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      async trigger(type) {
+        for (const fn of listeners.get(type) || []) await fn();
+      }
+    };
+  }
   const ctx = vm.createContext({
     Date: clock,
     URLSearchParams,
     location: { search: '?token=test-tok', reload() {} },
+    window: eventTarget(),
     document: {
+      ...eventTarget(),
+      hidden: false,
       documentElement: { lang: 'zh-CN' },
       getElementById: id => elements.get(id) || null
     },
@@ -224,8 +239,57 @@ function createSidecarDomSandbox(html, { fetchImpl, clock = Date }) {
     }
   });
   vm.runInContext(scriptCode, ctx);
-  return { elements, timeouts, intervals };
+  return { elements, timeouts, intervals, document: ctx.document, window: ctx.window };
 }
+
+test('Paused sidecar card can re-enable Powertools and reveal restart without a debug connection', async t => {
+  let enabled = false;
+  const patches = [];
+  const port = await new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+  const close = await startSidecarWebUi({
+    port, token: 'test-tok',
+    getStatus: () => ({ healthy: false, connected: false, enabled, language: 'en' }),
+    onSetSettings: patch => { patches.push(patch); enabled = patch.enabled; return { enabled }; }
+  });
+  t.after(close);
+  const headers = { 'x-sidecar-token': 'test-tok', 'Content-Type': 'application/json' };
+  const fetchSidecar = (path, options) => fetch(close.origin + path, options);
+  for (const patch of [{}, { enabled: 'true' }, { enabled: true, unknown: false }]) {
+    const res = await fetchSidecar('/api/settings', { method: 'POST', headers, body: JSON.stringify(patch) });
+    assert.equal(res.status, 400);
+  }
+  assert.deepEqual(patches, []);
+  const settingsResponses = [];
+  const { elements, intervals } = createSidecarDomSandbox(renderAuxPaneHtml({ language: 'en' }), {
+    async fetchImpl(path, options) {
+      const response = await fetchSidecar(path, options);
+      if (path.startsWith('/api/settings')) settingsResponses.push(await response.clone().json());
+      return response;
+    }
+  });
+  await intervals.find(interval => interval.ms === 3000).fn();
+  const reenable = elements.get('reenable-btn');
+  const restart = elements.get('relaunch-btn');
+  assert.equal(elements.get('title').textContent, 'Powertools is paused');
+  assert.equal(elements.get('primary-actions').hidden, false);
+  assert.equal(reenable.hidden, false);
+  assert.equal(reenable.textContent, 'Re-enable Powertools');
+  assert.equal(restart.hidden, true);
+
+  await reenable.trigger('click');
+  assert.deepEqual(patches, [{ enabled: true }]);
+  assert.deepEqual(settingsResponses, [{ ok: true, enabled: true }]);
+  assert.equal(reenable.hidden, true);
+  assert.equal(restart.hidden, false);
+  assert.equal(restart.textContent, 'Restart to Enable');
+});
 
 test('renderAuxPaneHtml includes relaunchBlocked copy across the tested languages and preserves blocked/timeout feedback across healthy polls', async () => {
   for (const lang of SUPPORTED_LANGUAGES) {
@@ -661,7 +725,7 @@ test('ProxySettings surfaces error feedback and never wedges on green relaunchin
     HC: 'popover', IC: 'popover-trigger', JC: 'popover-content',
     kT: 'select', lT: 'select-trigger', mT: 'select-menu', nT: 'select-item'
   });
-  vm.runInContext(`(() => { ${dashboardCode}\n${helperCode}\nglobalThis.__agyDashboard = { modelIdentity, timestampToMs, resolveWeeklyQuotaWindow, dateRange, summarizeRequests, subscriptionIdentity, distributionModels }; globalThis.__agyAccounts = { quotaGroupMeta, accountBucketStatus, summarizeAccountQuota, formatRelativeTime, formatResetCountdown, formatCompactCountdown, accountInitials, selectAutoSwitchCandidate }; })();`, context);
+  vm.runInContext(`(() => { ${dashboardCode}\n${helperCode}\nglobalThis.__agyDashboard = { modelIdentity, timestampToMs, resolveWeeklyQuotaWindow, dateRange, summarizeRequests, subscriptionIdentity, distributionModels }; globalThis.__agyAccounts = { resolveCurrentAccount, quotaGroupMeta, accountBucketStatus, summarizeAccountQuota, formatRelativeTime, formatResetCountdown, formatCompactCountdown, accountInitials, selectAutoSwitchCandidate }; })();`, context);
   vm.runInContext(panelsCode, context);
 
   const opts = {
@@ -1377,12 +1441,11 @@ test('Issues #141, #145 & PR #143: native-host exposes proxy autoRelaunchState a
     assert.equal(translateBatchCalls.at(-1).items[0].length, 1000);
     assert.equal(translateBatchCalls.at(-1).maxConcurrency, 4);
 
-    // 6. Strict host gate rejects when betaThinkingTrigger === 'manual'
+    // 6. Issue #271: beta.translateBatch stays allowed when betaThinkingTrigger === 'manual' (and even when betaThinkingTranslate === false)
     await callRpc(9, { method: 'settings.set', settings: { betaThinkingTrigger: 'manual' } });
-    const manualDenied = await callRpc(10, { method: 'beta.translateBatch', items: ['blocked'] });
-    assert.equal(manualDenied.ok, false);
-    assert.equal(manualDenied.code, 'disabled');
-    assert.deepEqual(manualDenied.items, []);
+    const manualAllowed = await callRpc(10, { method: 'beta.translateBatch', items: ['allowed-in-manual'] });
+    assert.equal(manualAllowed.ok, true);
+    assert.equal(manualAllowed.items.length, 1);
 
     // 7. Disabling betaActivityTranslate aborts in-flight activity batch without aborting unrelated thinking request
     await callRpc(11, { method: 'settings.set', settings: { betaThinkingTrigger: 'auto', betaActivityTranslate: true } });
@@ -1400,6 +1463,10 @@ test('Issues #141, #145 & PR #143: native-host exposes proxy autoRelaunchState a
     const thinkDone = await thinkingPromise;
     assert.equal(thinkDone.ok, true);
     assert.equal(thinkDone.text, 'DONE');
+    const disabledDenied = await callRpc(15, { method: 'beta.translateBatch', items: ['blocked'] });
+    assert.equal(disabledDenied.ok, false);
+    assert.equal(disabledDenied.code, 'disabled');
+    assert.deepEqual(disabledDenied.items, []);
   } finally {
     await stop?.();
     globalThis.fetch = fetchBefore;
@@ -1507,5 +1574,146 @@ test('native-host owns the account switch lock through preflight and relaunch, t
     await stop?.();
     globalThis.fetch = fetchBefore;
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Aux Pane pauses hidden polling, backs off during restarts, and recovers on window focus', async () => {
+  let now = 0;
+  let statusCalls = 0;
+  const updatePollTimes = [];
+  let shouldFail = false;
+  let updateStatus = 'installing';
+  const sandbox = createSidecarDomSandbox(renderAuxPaneHtml({ version: '2.20.0', language: 'en' }), {
+    clock: { now: () => now },
+    async fetchImpl(url) {
+      if (url.startsWith('/api/status')) {
+        statusCalls++;
+        if (shouldFail) throw new Error('connect ECONNREFUSED 127.0.0.1:54321');
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ healthy: true, enabled: true, language: 'en', version: '2.21.0' })
+        };
+      }
+      if (url.startsWith('/api/update/check')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ status: 'available', version: '2.21.0', canInstall: true })
+        };
+      }
+      if (url.startsWith('/api/update/install')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ status: 'installing', version: '2.21.0' })
+        };
+      }
+      if (url.startsWith('/api/update/status')) {
+        updatePollTimes.push(now);
+        if (shouldFail) throw new Error('connect ECONNREFUSED 127.0.0.1:54321');
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ status: updateStatus, version: '2.21.0' })
+        };
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    }
+  });
+  await new Promise(r => setImmediate(r));
+  assert.equal(statusCalls, 1, 'initial mount performs immediate forced poll');
+
+  const statusInterval = sandbox.intervals.find(i => i.ms === 3000);
+  assert.ok(statusInterval, '3000ms status interval registered');
+
+  sandbox.document.hidden = true;
+  await statusInterval.fn();
+  await sandbox.window.trigger('focus');
+  assert.equal(statusCalls, 1, 'hidden document must skip background /api/status polls');
+
+  sandbox.document.hidden = false;
+  await sandbox.document.trigger('visibilitychange');
+  await new Promise(r => setImmediate(r));
+  assert.equal(statusCalls, 2, 'visibilitychange when visible refreshes status immediately');
+
+  await sandbox.elements.get('check-update-btn').trigger('click');
+  await new Promise(r => setImmediate(r));
+  await sandbox.elements.get('install-update-btn').trigger('click');
+  await new Promise(r => setImmediate(r));
+  const updateInterval = sandbox.intervals.find(i => i.ms === 900 && !i.cleared);
+  assert.ok(updateInterval, '900ms update progress interval registered');
+  sandbox.document.hidden = true;
+  await updateInterval.fn();
+  assert.deepEqual(updatePollTimes, []);
+  sandbox.document.hidden = false;
+
+  shouldFail = true;
+  const beforeStatus = statusCalls;
+  for (let i = 0; i < 7; i++) await statusInterval.fn();
+  assert.equal(statusCalls - beforeStatus, 6);
+
+  for (now = 900; now <= 18_000; now += 900) {
+    if (!updateInterval.cleared) await updateInterval.fn();
+    assert.equal(updateInterval.cleared, now === 18_000, `update polling at ${now}ms`);
+  }
+  assert.deepEqual(updatePollTimes, [900, 1800, 3600, 7200, 10_800, 14_400, 18_000]);
+
+  shouldFail = false;
+  updateStatus = 'idle';
+  await sandbox.window.trigger('focus');
+  await new Promise(r => setImmediate(r));
+  assert.equal(updatePollTimes.at(-1), now, 'focus restarts the paused update poll');
+  assert.equal(statusCalls, beforeStatus + 7, 'focus immediately retries status');
+  assert.equal(sandbox.elements.get('update-feedback').hidden, true);
+  assert.equal(sandbox.elements.get('check-update-btn').disabled, false);
+  await statusInterval.fn();
+  assert.equal(statusCalls, beforeStatus + 8, 'scheduled status polling continues');
+});
+
+test('Aux Pane controls reset status polling even when the action request fails', async t => {
+  for (const [id, event, endpoint] of [
+    ['check-update-btn', 'click', '/api/update/check'],
+    ['install-update-btn', 'click', '/api/update/install'],
+    ['relaunch-btn', 'click', '/api/relaunch'],
+    ['mac-auto-relaunch-toggle', 'change', '/api/settings'],
+    ['reenable-btn', 'click', '/api/settings']
+  ]) {
+    await t.test(id, async () => {
+      let statusCalls = 0;
+      let actionCalls = 0;
+      const sandbox = createSidecarDomSandbox(renderAuxPaneHtml({ language: 'en' }), {
+        async fetchImpl(url) {
+          const path = url.split('?')[0];
+          if (path === '/api/status') {
+            statusCalls++;
+            return { ok: false };
+          }
+          if (path === endpoint) {
+            actionCalls++;
+            return { ok: false, json: async () => ({}) };
+          }
+          assert.equal(path, '/api/update/check');
+          return { ok: true, json: async () => ({ status: 'available', version: '2.21.0', canInstall: true }) };
+        }
+      });
+      const tick = () => new Promise(resolve => setImmediate(resolve));
+      await tick();
+      if (id === 'install-update-btn') {
+        await sandbox.elements.get('check-update-btn').trigger('click');
+        await tick();
+      }
+      const statusInterval = sandbox.intervals.find(i => i.ms === 3000);
+      for (let i = 0; i < 7; i++) await statusInterval.fn();
+      const paused = statusCalls;
+      await statusInterval.fn();
+      assert.equal(statusCalls, paused);
+
+      await sandbox.elements.get(id).trigger(event);
+      await tick();
+      assert.equal(actionCalls, 1);
+      for (let i = 0; i < 7; i++) await statusInterval.fn();
+      assert.equal(statusCalls - paused, 6, 'the action grants a fresh retry budget');
+    });
   }
 });

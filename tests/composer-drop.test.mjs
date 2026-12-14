@@ -84,14 +84,18 @@ function makeMockEnv() {
     getBoundingClientRect: () => ({ left: 280, top: 620, width: 700, height: 140, right: 980, bottom: 760 }),
     dispatchEvent(evt) {
       dispatchedOnTarget.push(evt);
-      if (evt.type === 'drop') {
-        for (const fn of [...(docListeners.get('drop') || [])]) void fn({ ...evt, target: composerBox });
+      if (evt.type === 'drop' || evt.type === 'paste') {
+        const target = evt.type === 'paste' ? composerInput : composerBox;
+        for (const fn of [...(docListeners.get(evt.type) || [])]) void fn({ ...evt, target });
       }
       return true;
     }
   };
   const composerInput = {
-    closest: sel => (sel.includes('Message input') || sel.includes('agent-input-box')) ? composerBox : null,
+    closest(sel) {
+      if (sel === '[contenteditable="true"]') return composerInput;
+      return sel.includes('Message input') || sel.includes('agent-input-box') ? composerBox : null;
+    },
     dispatchEvent: evt => composerBox.dispatchEvent(evt)
   };
   const conversationView = {
@@ -125,6 +129,9 @@ function makeMockEnv() {
   const doc = {
     defaultView: {
       DragEvent: MockDragEvent,
+      ClipboardEvent: class {
+        constructor(type, init) { this.type = type; Object.assign(this, init); }
+      },
       DataTransfer: MockDataTransfer,
       addEventListener(type, fn, opts) {
         if (!winListeners.has(type)) winListeners.set(type, []);
@@ -187,14 +194,15 @@ function makeMockEnv() {
   };
 }
 
-function makeDropEvent({ target, files = [], items, types = ['Files'], clientX, clientY }) {
+function makeTransferEvent(type, { target, files = [], items, types = ['Files'], clientX, clientY }) {
   let prevented = 0;
   let stopped = 0;
   const event = {
+    type,
     target,
     ...(clientX !== undefined ? { clientX } : {}),
     ...(clientY !== undefined ? { clientY } : {}),
-    dataTransfer: {
+    [type === 'paste' ? 'clipboardData' : 'dataTransfer']: {
       types,
       files,
       ...(items ? { items } : {})
@@ -207,11 +215,17 @@ function makeDropEvent({ target, files = [], items, types = ['Files'], clientX, 
     stopPropagation() {
       stopped++;
     },
+    stopImmediatePropagation() {
+      stopped++;
+    },
     get preventedCount() { return prevented; },
     get stoppedCount() { return stopped; }
   };
   return event;
 }
+
+const makeDropEvent = options => makeTransferEvent('drop', options);
+const makePasteEvent = options => makeTransferEvent('paste', options);
 
 test('composerPathToFileUri handles Windows, UNC, POSIX, spaces, hashes, quotes, and Unicode while rejecting invalid paths', () => {
   assert.equal(composerOversizedThresholdBytes(), LIMIT);
@@ -441,6 +455,145 @@ test('installComposerOversizedDrop handles mixed drops (normal + oversized), syn
   controller.abort();
 });
 
+test('composer paste converts copied files over 20 MB to mentions and forwards only the remaining files', async () => {
+  const env = makeMockEnv();
+  const inserted = [];
+  const batches = [];
+  installComposerOversizedDrop(env.doc, {
+    getPathForFile: file => file.mockPath,
+    insertReferences: (entries, target) => { inserted.push({ entries, target }); },
+    forwardNormalFiles: files => { batches.push(files); return { ok: true }; }
+  });
+
+  const big = makeTrappedFile({ name: '视频 #1.mp4', size: LIMIT + 1, mockPath: 'C:\\媒体\\视频 #1.mp4' });
+  const other = makeTrappedFile({ name: 'archive.zip', size: LIMIT + 2, path: '/work/archive.zip' });
+  const exact = makeTrappedFile({ name: 'exact.pdf', size: LIMIT, mockPath: '/work/exact.pdf' });
+  const screenshot = makeTrappedFile({ name: 'image.png', size: LIMIT + 10, type: 'image/png' });
+  const target = env.composerInput;
+
+  for (const files of [[exact], [screenshot], []]) {
+    const event = makePasteEvent({ target, files, types: files.length ? ['Files'] : ['text/plain'] });
+    await env.fire('paste', event);
+    assert.equal(event.defaultPrevented, false);
+  }
+
+  // A clipboard can expose only DataTransferItems. Collect all File objects before returning to the browser.
+  const items = [big, screenshot, other, big, exact].map(file => ({ kind: 'file', getAsFile: () => file }));
+  const mixed = makePasteEvent({ target: { nodeType: 3, parentElement: target }, items, types: [] });
+  const pending = env.fire('paste', mixed);
+  assert.equal(mixed.defaultPrevented, true);
+  items.splice(0);
+  await pending;
+  assert.deepEqual(batches, [[screenshot, exact]]);
+  assert.equal(inserted.length, 1);
+  assert.equal(inserted[0].target, target);
+  assert.deepEqual(inserted[0].entries.map(entry => entry.uri), [
+    'file:///c%3A/%E5%AA%92%E4%BD%93/%E8%A7%86%E9%A2%91%20%231.mp4', 'file:///work/archive.zip'
+  ]);
+
+  await env.fire('dragstart', {});
+  const single = makePasteEvent({ target, files: [big] });
+  await env.fire('paste', single);
+  assert.equal(single.preventedCount, 1);
+  assert.equal(single.stoppedCount, 1);
+  assert.equal(inserted.length, 2);
+  assert.equal(batches.length, 1);
+  assert.deepEqual(env.dispatchedOnTarget, []);
+  const internalDrop = makeDropEvent({ target, files: [big] });
+  await env.fire('drop', internalDrop);
+  assert.equal(internalDrop.defaultPrevented, false);
+});
+
+test('composer file paste stays scoped to the editable composer and can replay a filtered native paste', async () => {
+  const env = makeMockEnv();
+  const controller = new AbortController();
+  const inserted = [];
+  let available = true;
+  installComposerOversizedDrop(env.doc, {
+    canInsertReference: () => available,
+    insertReferences: entries => { inserted.push(entries); },
+    forwardNormalFiles: () => ({ ok: false, count: 0 }),
+    signal: controller.signal
+  });
+  const big = makeTrappedFile({ name: 'big.bin', size: LIMIT + 1, path: '/tmp/big.bin' });
+  const small = makeTrappedFile({ name: 'small.png', size: 10, path: '/tmp/small.png' });
+  for (const target of [env.conversationView, env.landingMain, env.sidebar, env.monacoEl, env.xtermEl]) {
+    const ev = makePasteEvent({ target, files: [big] });
+    await env.fire('paste', ev);
+    assert.equal(ev.defaultPrevented, false);
+  }
+  available = false;
+  const unavailable = makePasteEvent({ target: env.composerInput, files: [big] });
+  await env.fire('paste', unavailable);
+  assert.equal(unavailable.defaultPrevented, false);
+  assert.deepEqual(inserted, []);
+
+  available = true;
+  const mixed = makePasteEvent({ target: env.composerInput, files: [big, small] });
+  await env.fire('paste', mixed);
+  assert.equal(mixed.defaultPrevented, true);
+  assert.deepEqual(env.dispatchedOnTarget.map(e => e.type), ['paste']);
+  assert.deepEqual(env.dispatchedOnTarget[0].clipboardData.files, [small]);
+  assert.deepEqual(inserted.map(entries => entries.map(e => e.uri)), [['file:///tmp/big.bin']]);
+
+  controller.abort();
+  assert.equal(env.docListeners.get('paste')?.length, 0);
+});
+
+test('composer file paste leaves diff comment editors alone even if they match a composer root selector', async () => {
+  const env = makeMockEnv();
+  const commentBox = {};
+  const commentInput = {
+    closest(sel) {
+      if (sel.includes('[data-testid="comment-box"]')) return commentBox;
+      if (sel === '[contenteditable="true"]') return commentInput;
+      return sel.includes('agent-input-box') ? env.composerBox : null;
+    }
+  };
+  const inserted = [];
+  installComposerOversizedDrop(env.doc, { insertReferences: entries => inserted.push(entries) });
+  const big = makeTrappedFile({ name: 'big.bin', size: LIMIT + 1, path: '/tmp/big.bin' });
+  const event = makePasteEvent({ target: { nodeType: 3, parentElement: commentInput }, files: [big] });
+  await env.fire('paste', event);
+
+  assert.equal(event.preventedCount, 0);
+  assert.equal(event.stoppedCount, 0);
+  assert.deepEqual(inserted, []);
+  assert.deepEqual(env.dispatchedOnTarget, []);
+});
+
+test('composer file paste reports forwarding failure if the editor detaches during upload', async () => {
+  const env = makeMockEnv();
+  const upload = Promise.withResolvers();
+  const forwarded = [];
+  const notifications = [];
+  const big = makeTrappedFile({ name: 'big.bin', size: LIMIT + 1, path: '/tmp/big.bin' });
+  const small = makeTrappedFile({ name: 'small.txt', size: 10 });
+  const target = env.composerInput;
+  target.isConnected = true;
+  installComposerOversizedDrop(env.doc, {
+    insertReferences() {},
+    forwardNormalFiles(files, sourceEl) {
+      forwarded.push({ files, sourceEl });
+      return upload.promise;
+    },
+    notify: notification => notifications.push(notification)
+  });
+
+  const event = makePasteEvent({ target, files: [big, small] });
+  const handled = env.fire('paste', event);
+  assert.equal(event.defaultPrevented, true);
+  assert.deepEqual(forwarded, [{ files: [small], sourceEl: target }]);
+  target.isConnected = false;
+  upload.resolve({ ok: false, count: 0 });
+  await handled;
+
+  assert.deepEqual(env.dispatchedOnTarget, []);
+  assert.deepEqual(notifications.filter(({ tag }) => tag.endsWith('-error')), [{
+    title: 'Failed to attach file', message: 'small.txt', tag: 'agy-composer-oversized-paste-error'
+  }]);
+});
+
 test('installComposerOversizedDrop isolates sidebar, non-composer areas, disabled/SSH/internal states, and cleans up on AbortSignal', async () => {
   const env = makeMockEnv();
   const inserted = [];
@@ -622,12 +775,13 @@ test('native-client exposes canAttachMention and attachFilesToComposer and nativ
   }
 });
 
-test('native-ui wires installComposerOversizedDrop respecting options.enabled, SSH isolation, getPathForFile fallback, and dispose abort', async () => {
+test('native-ui wires installComposerOversizedDrop respecting options.enabled, SSH isolation, getPathForFile fallback, and dispose abort', async t => {
   const uiCode = readFileSync(new URL('../lib/native-ui.js', import.meta.url), 'utf8');
   let capturedOpts = null;
   let installs = 0;
   const attachedMentions = [];
   const attachedBatches = [];
+  const pasteListeners = [];
   const settings = { enabled: true };
   let changeSettings = null;
 
@@ -655,7 +809,9 @@ test('native-ui wires installComposerOversizedDrop respecting options.enabled, S
     createElement: makeEl,
     querySelector: () => null,
     querySelectorAll: () => [],
-    addEventListener() {},
+    addEventListener(type, listener) {
+      if (type === 'paste') pasteListeners.push(listener);
+    },
     removeEventListener() {}
   };
   const ctx = vm.createContext({
@@ -733,7 +889,184 @@ test('native-ui wires installComposerOversizedDrop respecting options.enabled, S
   await changeSettings({ enabled: true });
   assert.equal(capturedOpts.enabled(), true);
 
+  await t.test('standalone native-ui leaves paste to the host when the paste helper or mention adapter is absent', async () => {
+    const { composerInput } = makeMockEnv();
+    await changeSettings({ pasteCollapse: true });
+    assert.equal(ctx.findComposerPasteTarget, undefined);
+    assert.equal(pasteListeners.length, 1);
+    const event = makePasteEvent({ target: composerInput, types: ['text/plain'] });
+    event.clipboardData.getData = () => 'x'.repeat(2000);
+    assert.doesNotThrow(() => pasteListeners[0](event));
+    assert.equal(event.preventedCount, 0);
+    assert.equal(event.stoppedCount, 0);
+
+    const adapter = ctx.__agyNativeAdapter;
+    const attach = adapter.attachFileToComposer;
+    delete adapter.attachFileToComposer;
+    assert.equal(capturedOpts.canInsertReference(composerInput), false);
+    await assert.doesNotReject(async () => capturedOpts.insertReferences([{ uri: 'file:///tmp/big.bin' }], composerInput));
+    adapter.attachFileToComposer = attach;
+  });
+
+  await t.test('mixed paste keeps every file in the original chat when its editor unmounts during an upload', async () => {
+    const env = makeMockEnv();
+    const upload = Promise.withResolvers();
+    const attachments = [], mentions = [];
+    function bindChat(element, chat) {
+      const editor = { chat, focus() {} };
+      const box = {
+        lexicalRef: { current: editor },
+        attachFiles(files) { attachments.push([chat, ...files.map(f => f.name)]); return upload.promise; }
+      };
+      element.__reactFiber$test = { tag: 10, memoizedProps: { value: {
+        inputBoxRef: { current: box }, getLexicalEditor: () => editor
+      } } };
+      return element;
+    }
+    let current = bindChat(env.composerBox, 'A');
+    const native = vm.createContext({
+      document: { querySelector: () => current },
+      MUa: (editor, uri) => mentions.push([editor.chat, uri])
+    });
+    vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), native);
+    const adapter = native.__agyNativeAdapter;
+    Object.assign(ctx.__agyNativeAdapter, {
+      canAttachMention: adapter.canAttachMention,
+      attachFileToComposer: adapter.attachFileToComposer,
+      attachFilesToComposer: adapter.attachFilesToComposer
+    });
+    installComposerOversizedDrop(env.doc, capturedOpts);
+    const event = makePasteEvent({ target: env.composerInput, files: [
+      makeTrappedFile({ name: 'note.txt', size: 3, path: '/work/note.txt' }),
+      makeTrappedFile({ name: 'one.bin', size: LIMIT + 1, path: '/work/one.bin' }),
+      makeTrappedFile({ name: 'two.bin', size: LIMIT + 2, path: '/work/two.bin' })
+    ] });
+    const handled = env.fire('paste', event);
+    env.composerInput.isConnected = false;
+    delete current.__reactFiber$test;
+    current = bindChat({}, 'B');
+    upload.resolve();
+    await handled;
+
+    assert.equal(event.defaultPrevented, true);
+    assert.deepEqual(attachments, [['A', 'note.txt']]);
+    assert.deepEqual(mentions, [['A', 'file:///work/one.bin'], ['A', 'file:///work/two.bin']]);
+  });
+
   assert.equal(capturedOpts.signal.aborted, false);
   ctx.__agyPowertools.dispose();
   assert.equal(capturedOpts.signal.aborted, true);
+});
+
+for (const [type, makeEvent] of [['drop', makeDropEvent], ['paste', makePasteEvent]]) {
+  test(`composer ${type} routes mixed files once and keeps replay bound to its original conversation`, async () => {
+    const env = makeMockEnv();
+    const upload = Promise.withResolvers();
+    const target = env.composerInput;
+    const sourceTarget = type === 'drop' ? env.composerBox : target;
+    const normal = makeTrappedFile({ name: 'note.txt', size: 10 });
+    const archive = makeTrappedFile({ name: 'data.zip', size: LIMIT + 1, path: '/tmp/data.zip' });
+    const video = makeTrappedFile({ name: 'clip.mp4', size: LIMIT + 1, path: '/tmp/clip.mp4' });
+    const calls = [];
+    let native = true;
+    let conversation = 'original';
+    let forwardResult = { ok: true };
+    installComposerOversizedDrop(env.doc, {
+      nativeHandlesNonMediaOversized: source => source === sourceTarget && native,
+      canReplayFiles: () => { const original = conversation; return () => original === conversation; },
+      forwardNormalFiles(files, source) { calls.push(['native', files.map(f => f.name), source]); return forwardResult; },
+      insertReferences(entries, source) { calls.push(['reference', entries.map(f => f.name), source]); }
+    });
+    const unhandled = makeEvent({ target, files: [normal, archive] });
+    await env.fire(type, unhandled);
+    assert.equal(unhandled.defaultPrevented, false);
+    assert.deepEqual(calls, []);
+
+    const mixed = makeEvent({ target, files: [normal, archive, video] });
+    await env.fire(type, mixed);
+    assert.equal(mixed.defaultPrevented, true);
+    assert.deepEqual(calls.splice(0), [['native', ['note.txt', 'data.zip'], sourceTarget], ['reference', ['clip.mp4'], sourceTarget]]);
+
+    native = false;
+    forwardResult = upload.promise;
+    const dispatchedBefore = env.dispatchedOnTarget.length;
+    const handled = env.fire(type, makeEvent({ target, files: [normal, archive, video] }));
+    assert.deepEqual(calls, [['native', ['note.txt'], sourceTarget], ['reference', ['data.zip', 'clip.mp4'], sourceTarget]]);
+    conversation = 'next';
+    upload.resolve({ ok: false });
+    await handled;
+    assert.equal(env.dispatchedOnTarget.length, dispatchedBefore);
+  });
+}
+
+test('Issue #597: local paste aligns text/code/log files with native drag-drop @file mentions while preserving PDF, Office, media, and non-local attachments', async () => {
+  const env = makeMockEnv();
+  const forwarded = [];
+  const referenced = [];
+  const notices = [];
+  installComposerOversizedDrop(env.doc, {
+    nativeHandlesNonMediaOversized: () => true,
+    forwardNormalFiles(files) { forwarded.push(files.map(f => f.name)); return { ok: true }; },
+    insertReferences(entries) { referenced.push(entries.map(e => ({ name: e.name, uri: e.uri, oversized: e.oversized }))); },
+    notify(payload) { notices.push(payload); }
+  });
+
+  // Pasting Finder local text/structured/log files (including 1.5 MB .log with empty MIME) inserts @file mentions silently
+  const localTextPaste = makePasteEvent({
+    target: env.composerInput,
+    files: [
+      makeTrappedFile({ name: 'test-50kb.txt', type: 'text/plain', size: 50_300, path: '/Users/alice/test-50kb.txt' }),
+      makeTrappedFile({ name: 'test-500kb.csv', type: 'text/csv', size: 601_900, path: '/Users/alice/test-500kb.csv' }),
+      makeTrappedFile({ name: 'test-850kb.json', type: 'application/json', size: 848_000, path: '/Users/alice/test-850kb.json' }),
+      makeTrappedFile({ name: 'test-1500kb.log', type: '', size: 1_560_000, path: '/Users/alice/test-1500kb.log' })
+    ]
+  });
+  await env.fire('paste', localTextPaste);
+  assert.equal(localTextPaste.defaultPrevented, true);
+  assert.deepEqual(forwarded, []);
+  assert.deepEqual(referenced.splice(0), [[
+    { name: 'test-50kb.txt', uri: 'file:///Users/alice/test-50kb.txt', oversized: false },
+    { name: 'test-500kb.csv', uri: 'file:///Users/alice/test-500kb.csv', oversized: false },
+    { name: 'test-850kb.json', uri: 'file:///Users/alice/test-850kb.json', oversized: false },
+    { name: 'test-1500kb.log', uri: 'file:///Users/alice/test-1500kb.log', oversized: false }
+  ]]);
+  assert.equal(notices.length, 0, 'non-oversized local paste alignment must not emit the oversized-file toast');
+
+  // Pasting PDF, Office docs, and <= 20 MB images stays native (not intercepted)
+  const docAndMediaPaste = makePasteEvent({
+    target: env.composerInput,
+    files: [
+      makeTrappedFile({ name: 'test-2mb.pdf', type: 'application/pdf', size: 2_000_000, path: '/Users/alice/test-2mb.pdf' }),
+      makeTrappedFile({ name: 'test-100kb.docx', type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', size: 104_300, path: '/Users/alice/test-100kb.docx' }),
+      makeTrappedFile({ name: 'shot.png', type: 'image/png', size: 300_000, path: '/Users/alice/shot.png' })
+    ]
+  });
+  await env.fire('paste', docAndMediaPaste);
+  assert.equal(docAndMediaPaste.defaultPrevented, false);
+  assert.deepEqual(forwarded, []);
+  assert.deepEqual(referenced, []);
+
+  // Mixed local paste splits text/log into @file mention and forwards image + PDF natively
+  const mixedPaste = makePasteEvent({
+    target: env.composerInput,
+    files: [
+      makeTrappedFile({ name: 'shot.png', type: 'image/png', size: 200_000, path: '/Users/alice/shot.png' }),
+      makeTrappedFile({ name: 'app.log', type: '', size: 1_500_000, path: '/Users/alice/app.log' }),
+      makeTrappedFile({ name: 'spec.pdf', type: 'application/pdf', size: 1_800_000, path: '/Users/alice/spec.pdf' })
+    ]
+  });
+  await env.fire('paste', mixedPaste);
+  assert.equal(mixedPaste.defaultPrevented, true);
+  assert.deepEqual(forwarded.splice(0), [['shot.png', 'spec.pdf']]);
+  assert.deepEqual(referenced.splice(0), [[
+    { name: 'app.log', uri: 'file:///Users/alice/app.log', oversized: false }
+  ]]);
+
+  // Drag-drop is still left to native Antigravity 2.40 handling for <= 20 MB text files
+  const localTextDrop = makeDropEvent({
+    target: env.composerInput,
+    files: [makeTrappedFile({ name: 'test-1500kb.log', type: '', size: 1_560_000, path: '/Users/alice/test-1500kb.log' })]
+  });
+  await env.fire('drop', localTextDrop);
+  assert.equal(localTextDrop.defaultPrevented, false);
 });

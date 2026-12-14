@@ -93,7 +93,8 @@ test('网页 SSH 默认与上限为 50 秒，本地保持 10 秒默认且不把 
 
 test('注入包包含网页桥但不会默认开启', () => {
   const source = nativeSource(location.origin, [], { settingsObj: { language: 'zh-CN' }, fxRates: {} });
+  // 注入包只带传输实现；端点与 scope 由 mobile-bundle 的 bootstrap 在网页上单独写入全局变量。
   assert.ok(source.includes('function createWebHostTransport'));
-  assert.ok(source.includes('const webHostConfig = globalThis.__agyWebHostTransport'));
+  assert.ok(source.includes('WEB_HOST_ENDPOINT'));
   assert.doesNotMatch(source, /globalThis\.__agyWebHostTransport\s*=(?!=)/);
 });

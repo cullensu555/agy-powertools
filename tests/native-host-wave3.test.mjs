@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { atomicJson, installationPaths } from '../lib/lifecycle.mjs';
+import { collectPackage, writePackage } from '../lib/package.mjs';
 import {
   appendAutoAllowLog,
   nativeBundleHash,
@@ -13,7 +15,7 @@ import {
   startNativeIntegration
 } from '../lib/native-host.mjs';
 import { sshHostScope } from '../lib/credential-vault.mjs';
-import { SETTINGS_EXPORT_FORMAT, SETTINGS_EXPORT_SCHEMA_VERSION } from '../lib/settings.mjs';
+import { createSettingsStore, SETTINGS_EXPORT_FORMAT, SETTINGS_EXPORT_SCHEMA_VERSION } from '../lib/settings.mjs';
 
 function createMockCdpClient({ origin, sshKind = '', sshHost = '', title = 'Antigravity', isBusy = () => false } = {}) {
   const listeners = new Set();
@@ -78,7 +80,7 @@ function createMockCdpClient({ origin, sshKind = '', sshHost = '', title = 'Anti
   };
 }
 
-test('local subagent polling caches a full batch by file stamp and sessions.search returns resolved results', async t => {
+test('local subagent polling caches a full batch by file stamp', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-host-search-stats-'));
   const previousAppDataDir = process.env.ANTIGRAVITY_APP_DATA_DIR;
   process.env.ANTIGRAVITY_APP_DATA_DIR = dir;
@@ -129,11 +131,6 @@ test('local subagent polling caches a full batch by file stamp and sessions.sear
   const updated = await mock.rpc(3, request);
   assert.equal(updated.items['sub-0'].telemetry.stepCount, 2);
   assert.deepEqual(parseSessionData.mock.calls.slice(64).map(call => call.arguments[0]), ['sub-0', 'sub-1']);
-
-  const search = await mock.rpc(4, { method: 'sessions.search', query: '"hello"', conversationIds: ['sub-0'] });
-  assert.equal(search.scannedConversations, 1);
-  assert.equal(search.results[0].conversationId, 'sub-0');
-  assert.equal(search.results[0].turnNumber, 1);
 });
 
 test('nativeSource parses cleanly with vm.Script, exports project dashboard helpers, and inlines auto-allow helpers', () => {
@@ -453,6 +450,7 @@ test('PR #175 title auto-renamer has zero idle cost when disabled, renames new t
     // 2. Lifecycle spy verifying sync() on startup + all 5 mutation RPCs, and stop() on shutdown
     let syncCount = 0;
     let stopCount = 0;
+    const retitled = [];
     const dir2 = join(dir, 'spy');
     stop2 = startNativeIntegration({
       portFile,
@@ -462,7 +460,8 @@ test('PR #175 title auto-renamer has zero idle cost when disabled, renames new t
       titleRenamer: {
         sync() { syncCount += 1; },
         stop() { stopCount += 1; },
-        async pollOnce() { return { ok: true, renamed: 0 }; }
+        async pollOnce() { return { ok: true, renamed: 0 }; },
+        async retitleConversation(id) { retitled.push(id); return { ok: true }; }
       },
       aiProvidersStore: {
         list: () => [],
@@ -478,6 +477,11 @@ test('PR #175 title auto-renamer has zero idle cost when disabled, renames new t
     await mock2.attachContext();
 
     assert.equal(syncCount, 1, 'sync() called once on startup');
+    assert.equal((await mock2.rpc(90, { method: 'beta.retitleConversation' })).code, 'no-conversation');
+    assert.equal((await mock2.rpc(91, { method: 'beta.retitleConversation', conversationId: '../invalid' })).code, 'no-conversation');
+    assert.deepEqual(retitled, []);
+    assert.equal((await mock2.rpc(92, { method: 'beta.retitleConversation', conversationId: 'explicit-conversation' })).ok, true);
+    assert.deepEqual(retitled, ['explicit-conversation']);
 
     await mock2.rpc(10, { method: 'settings.set', settings: { compact: false } });
     assert.equal(syncCount, 2, 'sync() called on settings.set');
@@ -539,6 +543,8 @@ test('PR #171 native host isolates SSH accounts & quota samples, routes all acco
   const serverScopes = ['a'.repeat(64)];
   let aliasScopes = serverScopes;
   let aliasBusy = true;
+  let remoteRev = 'initial-ssh-revision';
+  const stateRevisions = [];
   let stop;
   try {
     stop = startNativeIntegration({
@@ -558,8 +564,11 @@ test('PR #171 native host isolates SSH accounts & quota samples, routes all acco
         canRecordQuota() { return true; }
       },
       remoteTelemetry: {
-        async state() {
+        async state(_host, { knownRev }) {
+          stateRevisions.push(knownRev);
+          if (knownRev === remoteRev) return { unchanged: true, rev: remoteRev };
           return {
+            rev: remoteRev,
             conversationId: 'c-remote',
             contextWindow: { usedTokens: 100, maxTokens: 1000, models: [] },
             telemetry: {},
@@ -704,6 +713,17 @@ test('PR #171 native host isolates SSH accounts & quota samples, routes all acco
     const sshState = await sshMock.rpc(90, { method: 'state', conversationId: 'c-remote', accountKey: 'remote@example.com' });
     assert.equal(sshState.remoteAccountEmail, 'remote@example.com');
     assert.equal(Object.hasOwn(sshState, 'remoteAccountTimeline'), false);
+    const poll = (id, knownRev) => sshMock.rpc(id, { method: 'state', conversationId: 'c-remote', accountKey: 'remote@example.com', knownRev });
+    assert.deepEqual(await poll(901, sshState.stateRev), { unchanged: true, conversationId: 'c-remote', stateRev: sshState.stateRev });
+    await sshMock.rpc(902, { method: 'settings.set', settings: { compact: false } });
+    const settingsChanged = await poll(903, sshState.stateRev);
+    assert.equal(settingsChanged.settings.compact, false);
+    assert.notEqual(settingsChanged.stateRev, sshState.stateRev);
+    remoteRev = 'new-ssh-revision';
+    const remoteChanged = await poll(904, settingsChanged.stateRev);
+    assert.notEqual(remoteChanged.stateRev, settingsChanged.stateRev);
+    assert.deepEqual(stateRevisions, [undefined, 'initial-ssh-revision', 'initial-ssh-revision', 'initial-ssh-revision']);
+
 
     // Per-host SSH quota isolation & attribution
     await localMock.rpc(11, { method: 'accounts.syncActive', snapshot: { email: 'local@example.com' } });
@@ -795,6 +815,7 @@ test('nativeSource and startNativeIntegration fingerprint bundles with bundleHas
   writeFileSync(portFile, '12455\n/devtools/browser/test\n');
   const originalFetch = globalThis.fetch;
   let reportedHash = '0000000000000000';
+  let scopeHookFailure;
   let restoreEvals = 0;
   let stop;
   try {
@@ -838,12 +859,14 @@ test('nativeSource and startNativeIntegration fingerprint bundles with bundleHas
               return { result: { value: { ua: 'Mozilla/5.0 Antigravity/2.34.0', isHub: true, sshKind: '', sshHost: '', title: 'Antigravity' } } };
             }
             if (expr.includes('compatibilityError')) {
+              assert.ok(expr.includes('status?.scopeHookFailure'));
               return {
                 result: {
                   value: {
                     version: pkgVersion,
                     bundleHash: reportedHash,
-                    healthy: true,
+                    healthy: !scopeHookFailure,
+                    scopeHookFailure,
                     mounted: 1,
                     conversationId: 'c-1',
                     compatibilityError: '',
@@ -854,6 +877,7 @@ test('nativeSource and startNativeIntegration fingerprint bundles with bundleHas
             }
             if (expr.includes('__agyPowertoolsPending')) {
               assert.ok(expr.includes(JSON.stringify(expectedHash)), 'poll restore check must compare against expectedBundleHash');
+              assert.ok(expr.includes('status?.renderHealthy??'));
               return { result: { value: { restore: reportedHash !== expectedHash, cssReady: true, cssRev: 0, cssActive: false } } };
             }
           }
@@ -878,9 +902,304 @@ test('nativeSource and startNativeIntegration fingerprint bundles with bundleHas
     assert.equal(freshHealth.bundleHash, expectedHash);
     assert.equal(freshHealth.windows[0].healthy, true);
     assert.equal(freshHealth.windows[0].bundleHash, expectedHash);
+
+    scopeHookFailure = { failed: ['menu'], reason: 'partial_install' };
+    const degradedHealth = await stop.health();
+    assert.equal(degradedHealth.healthy, false);
+    assert.equal(degradedHealth.windows[0].healthy, false);
+    assert.deepEqual(degradedHealth.windows[0].scopeHookFailure, scopeHookFailure);
+    await stop.check();
+    assert.equal(restoreEvals, 2, 'scope hook failures preserve the mounted renderer during host polls');
   } finally {
     await stop?.();
     globalThis.fetch = originalFetch;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('betaTranslateTargetLang resolves host RPC fallbacks and aborts in-flight requests on target change without purging disk cache', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-host-target-lang-'));
+  const portFile = join(dir, 'port');
+  writeFileSync(portFile, '12399\n');
+  const originalFetch = globalThis.fetch;
+  const targets = [
+    { id: 'local-1', type: 'page', title: 'Local - Antigravity', url: 'https://127.0.0.1:5039/c/c-lang', webSocketDebuggerUrl: 'ws://127.0.0.1:12399/devtools/page/local' }
+  ];
+  globalThis.fetch = async () => ({ json: async () => targets });
+
+  let purgeCalls = 0;
+  let abortedInFlight = false;
+  let releasePending = null;
+  const seenThinkingTargets = [];
+  const seenBatchTargets = [];
+
+  const mock = createMockCdpClient({ origin: 'https://127.0.0.1:5039' });
+  let stop;
+  try {
+    stop = startNativeIntegration({
+      portFile,
+      dataDir: dir,
+      onStatus() {},
+      parseSessionData: id => ({ conversationId: id, contextWindow: { usedTokens: 0, maxTokens: 1000, models: [] }, telemetry: {}, turns: [], requests: [], errors: [], progress: { status: 'complete', tasks: [] } }),
+      translator: {
+        purgeCache() { purgeCalls += 1; },
+        async translate(opts) {
+          seenThinkingTargets.push(opts.targetLang);
+          if (opts.text === 'HOLD') {
+            return await new Promise((resolve, reject) => {
+              releasePending = resolve;
+              opts.signal?.addEventListener('abort', () => {
+                abortedInFlight = true;
+                const err = new Error('aborted');
+                err.name = 'AbortError';
+                reject(err);
+              }, { once: true });
+            });
+          }
+          return { ok: true, text: `[${opts.targetLang}] ${opts.text}`, cached: false, skipped: false, engine: opts.engine };
+        },
+        async translateBatch(opts) {
+          seenBatchTargets.push(opts.targetLang);
+          return {
+            ok: true,
+            engine: opts.engine,
+            results: (opts.texts || []).map(t => ({ text: `[${opts.targetLang}] ${t}`, cached: false, skipped: false }))
+          };
+        }
+      },
+      discover: async () => ['sampleNativeName'],
+      connect: async () => mock.client
+    });
+    await stop.ready;
+    await mock.attachContext();
+
+    await mock.rpc(1, {
+      method: 'settings.set',
+      settings: { language: 'zh-CN', betaThinkingTranslate: true, betaActivityTranslate: true, betaTranslateTargetLang: 'ja' }
+    });
+
+    // Omitting request.targetLang falls back to resolveTranslateTargetLang(settings) => 'ja'
+    const trRes = await mock.rpc(2, { method: 'beta.translateThinking', text: 'Inspect cache' });
+    assert.equal(trRes.ok, true);
+    assert.equal(trRes.text, '[ja] Inspect cache');
+    const batchRes = await mock.rpc(3, { method: 'beta.translateBatch', texts: ['Check tests'] });
+    assert.equal(batchRes.ok, true);
+    assert.equal(batchRes.results[0].text, '[ja] Check tests');
+    assert.deepEqual(seenThinkingTargets, ['ja']);
+    assert.deepEqual(seenBatchTargets, ['ja']);
+
+    // Switching betaTranslateTargetLang while a request is in-flight aborts the request WITHOUT purging cache
+    const heldPromise = mock.rpc(4, { method: 'beta.translateThinking', reqId: 'hold-1', text: 'HOLD' });
+    await new Promise(r => setImmediate(r));
+    purgeCalls = 0;
+    await mock.rpc(5, { method: 'settings.set', settings: { betaTranslateTargetLang: 'en' } });
+    const heldReply = await heldPromise;
+    assert.equal(abortedInFlight, true);
+    assert.equal(heldReply.aborted, true);
+    assert.equal(purgeCalls, 0, 'changing betaTranslateTargetLang must preserve disk translation cache');
+    void releasePending;
+
+    // Resetting betaTranslateTargetLang back to '' falls back to UI language (zh-CN)
+    await mock.rpc(6, { method: 'settings.set', settings: { betaTranslateTargetLang: '' } });
+    const fallbackRes = await mock.rpc(7, { method: 'beta.translateThinking', text: 'Inspect cache' });
+    assert.equal(fallbackRes.ok, true);
+    assert.equal(fallbackRes.text, '[zh-CN] Inspect cache');
+  } finally {
+    await stop?.();
+    globalThis.fetch = originalFetch;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('local and SSH windows share animation settings but WebDAV RPCs require local beta', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-motion-windows-'));
+  const portFile = join(dir, 'port');
+  writeFileSync(portFile, '12349\n');
+  const originalFetch = globalThis.fetch;
+  const localOrigin = 'https://127.0.0.1:5021';
+  const sshOrigin = 'https://127.0.0.1:5022';
+  const local = createMockCdpClient({ origin: localOrigin });
+  const ssh = createMockCdpClient({ origin: sshOrigin, sshKind: 'ssh', sshHost: 'myserver' });
+  globalThis.fetch = async () => ({ json: async () => [
+    { id: 'local', type: 'page', title: 'Local - Antigravity', url: localOrigin + '/c/local', webSocketDebuggerUrl: 'ws://127.0.0.1:12349/devtools/page/local' },
+    { id: 'ssh', type: 'page', title: 'Remote - Antigravity (SSH: myserver)', url: sshOrigin + '/c/remote', webSocketDebuggerUrl: 'ws://127.0.0.1:12349/devtools/page/ssh' }
+  ] });
+
+  let stop;
+  try {
+    stop = startNativeIntegration({
+      portFile, dataDir: dir, onStatus() {},
+      parseSessionData: () => ({}),
+      discover: async () => ['sampleNativeName'],
+      connect: async endpoint => (endpoint.endsWith('/ssh') ? ssh : local).client
+    });
+    await stop.ready;
+    await Promise.all([local.attachContext(), ssh.attachContext()]);
+    assert.equal((await local.rpc(1, { method: 'settings.set', settings: { animationFps: 45 } })).animationFps, 45);
+    assert.equal((await ssh.rpc(2, { method: 'settings.set', settings: { animationFps: 15 } })).animationFps, 15);
+    assert.deepEqual(await local.rpc(3, { method: 'webdav.status' }), { enabled: false, passwordSaved: false });
+    const configuration = { method: 'webdav.configure', settings: { webdavEnabled: true } };
+    assert.equal((await local.rpc(4, configuration)).errorCode, 'webdavDisabled');
+    await local.rpc(5, { method: 'settings.set', settings: { updateChannel: 'beta' } });
+    assert.equal((await ssh.rpc(3, configuration)).errorCode, 'webdavSsh');
+    assert.equal((await local.rpc(6, configuration)).settings.webdavEnabled, true);
+    assert.deepEqual(await local.rpc(7, { method: 'webdav.status' }), { enabled: true, passwordSaved: false });
+    assert.equal((await ssh.rpc(4, { method: 'webdav.status' })).errorCode, 'webdavSsh');
+    for (const window of [local, ssh]) {
+      assert.ok(window.client.evals.includes('globalThis.__agyPowertools?.setAnimationFps?.(45)'));
+      assert.ok(window.client.evals.includes('globalThis.__agyPowertools?.setAnimationFps?.(15)'));
+    }
+  } finally {
+    await stop?.();
+    globalThis.fetch = originalFetch;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test('settings RPCs synchronize installed MCP and skills', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'agy-optional-settings-'));
+  const paths = installationPaths(home);
+  let stop;
+  t.after(async () => { await stop?.(); rmSync(home, { recursive: true, force: true }); });
+  const receipt = writePackage(collectPackage(resolve('.')), paths.installed);
+  atomicJson(join(paths.installed, '.agy-install.json'), receipt);
+  mkdirSync(paths.data, { recursive: true });
+  const origin = 'https://127.0.0.1:5031';
+  const mock = createMockCdpClient({ origin });
+  const portFile = join(paths.data, 'debug-port');
+  writeFileSync(portFile, '7654\n');
+  t.mock.method(globalThis, 'fetch', async () => ({ json: async () => [
+    { id: 'optional-settings', type: 'page', title: 'Antigravity', url: origin, webSocketDebuggerUrl: 'ws://127.0.0.1:7654/devtools/page/local' }
+  ] }));
+  stop = startNativeIntegration({
+    home, pluginDir: paths.installed, dataDir: paths.data, portFile,
+    parseSessionData: async () => null, onStatus() {}, wsl: false,
+    discover: async () => ['sampleNativeName'], connect: async () => mock.client
+  });
+  await stop.ready;
+  await mock.attachContext();
+  const installed = path => existsSync(join(paths.installed, path));
+  assert.equal(installed('mcp_config.json'), false);
+  assert.equal(installed('rules/AGENTS.md'), false);
+  await mock.rpc(1, { method: 'settings.set', settings: { externalSubagents: true } });
+  assert.equal(installed('mcp_config.json'), true);
+  assert.equal(installed('skills/external-subagent/SKILL.md'), true);
+  assert.equal(installed('rules/AGENTS.md'), false);
+  const imported = await mock.rpc(2, { method: 'settings.import', payload: {
+    format: SETTINGS_EXPORT_FORMAT, schemaVersion: SETTINGS_EXPORT_SCHEMA_VERSION,
+    settings: { responseBranch: false }
+  } });
+  assert.equal(imported.settings.responseBranch, false);
+  assert.equal(installed('skills/branch-session/SKILL.md'), false);
+  assert.equal(installed('rules/AGENTS.md'), false);
+  await mock.rpc(3, { method: 'settings.reset' });
+  assert.equal(installed('mcp_config.json'), false);
+  assert.equal(installed('skills/external-subagent/SKILL.md'), false);
+  assert.equal(installed('skills/branch-session/SKILL.md'), true);
+});
+
+test('local account RPCs serialize async prefetch and backup with switch and prepareAdd', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-host-account-queue-'));
+  const portFile = join(dir, 'port');
+  writeFileSync(portFile, '12391\n');
+  const origin = 'https://127.0.0.1:5031';
+  t.mock.method(globalThis, 'fetch', async () => ({ json: async () => [
+    { id: 'local-queue', type: 'page', title: 'Antigravity', url: origin, webSocketDebuggerUrl: 'ws://127.0.0.1:12391/devtools/page/local' }
+  ] }));
+  const mock = createMockCdpClient({ origin });
+  const events = [];
+  const prefetch = Promise.withResolvers(), backup = Promise.withResolvers();
+  const started = Promise.withResolvers(), backupStarted = Promise.withResolvers();
+  const stop = startNativeIntegration({
+    portFile, dataDir: dir, onStatus() {}, parseSessionData: () => null,
+    discover: async () => ['sampleNativeName'], connect: async () => mock.client,
+    accountsStore: {
+      async refreshCredentialsAsync() {
+        events.push('prefetch');
+        started.resolve();
+        await prefetch.promise;
+        events.push('backup');
+        backupStarted.resolve();
+        await backup.promise;
+        return { ok: true };
+      },
+      prepareAdd() { events.push('prepare'); return { ok: true }; },
+      switchAccount() { events.push('switch'); return { ok: true }; }
+    }
+  });
+  try {
+    await stop.ready;
+    await mock.attachContext();
+    await mock.rpc(1, { method: 'settings.set', settings: { multiAccount: true } });
+    const refresh = mock.rpc(2, { method: 'accounts.refreshCredentials' });
+    await Promise.race([started.promise, refresh.then(result => assert.fail(JSON.stringify(result)))]);
+    const switched = mock.rpc(3, { method: 'accounts.switch', accountId: 'beta' });
+    const prepare = mock.rpc(4, { method: 'accounts.prepareAdd' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(events, ['prefetch']);
+    prefetch.resolve();
+    await backupStarted.promise;
+    assert.deepEqual(events, ['prefetch', 'backup']);
+    backup.resolve();
+    assert.deepEqual(await Promise.all([refresh, switched, prepare]), [{ ok: true }, { ok: true }, { ok: true }]);
+    assert.deepEqual(events, ['prefetch', 'backup', 'switch', 'prepare']);
+  } finally {
+    prefetch.resolve();
+    backup.resolve();
+    await stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Codex quota RPC is opt-in and observed worker completion publishes a dedicated quota update', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-host-codex-quota-'));
+  const portFile = join(dir, 'port');
+  writeFileSync(portFile, '12391\n');
+  const origin = 'https://127.0.0.1:5031';
+  t.mock.method(globalThis, 'fetch', async () => ({ json: async () => [
+    { id: 'local-quota', type: 'page', title: 'Antigravity', url: origin, webSocketDebuggerUrl: 'ws://127.0.0.1:12391/devtools/page/local' }
+  ] }));
+  const mock = createMockCdpClient({ origin });
+  const now = new Date();
+  const day = join(dir, 'sessions', String(now.getFullYear()), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0'));
+  mkdirSync(day, { recursive: true });
+  const rollout = join(day, 'rollout-test.jsonl');
+  const appendQuota = (timestamp, used) => appendFileSync(rollout, JSON.stringify({ timestamp: new Date(timestamp).toISOString(), payload: { rate_limits: {
+    limit_id: 'codex', primary: { window_minutes: 300, used_percent: used }
+  } } }) + '\n');
+  appendQuota(now.getTime() - 1000, 25);
+  const settings = createSettingsStore(dir);
+  const stop = startNativeIntegration({
+    portFile, dataDir: dir, onStatus() {}, parseSessionData: () => null, settings,
+    env: { ...process.env, CODEX_HOME: dir }, discover: async () => ['sampleNativeName'], connect: async () => mock.client
+  });
+  try {
+    await stop.ready;
+    await mock.attachContext();
+    settings.set({ overviewCodexQuota: true });
+    assert.deepEqual(await mock.rpc(1, { method: 'codexQuota.read', force: true }), { codexQuota: null });
+    await mock.rpc(2, { method: 'external.workers.status' });
+    assert.equal(mock.client.evals.filter(expr => expr.startsWith('globalThis.__agyPowertoolsSetCodexQuota?.')).length, 0);
+    settings.set({ overviewQuota: true });
+    assert.deepEqual(await mock.rpc(3, { method: 'codexQuota.read' }), { codexQuota: { fiveHour: { remainingFraction: 0.75, resetsAt: null } } });
+    appendQuota(now.getTime(), 50);
+    const status = await mock.rpc(4, { method: 'external.workers.status' });
+    assert.equal(Object.hasOwn(status, 'codexQuota'), false);
+    const statusDir = join(dir, 'external-workers', 'live-status');
+    mkdirSync(statusDir, { recursive: true });
+    writeFileSync(join(statusDir, 'codex-quota-worker.json'), JSON.stringify({ updatedAt: Date.now(), record: {
+      sessionId: 'codex-quota-worker', backend: 'codex', finishedAt: Date.now(), status: 'completed'
+    } }));
+    const deadline = Date.now() + 7000;
+    while (!mock.client.evals.some(expr => expr.startsWith('globalThis.__agyPowertoolsSetCodexQuota?.')) && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.deepEqual(mock.client.evals.filter(expr => expr.startsWith('globalThis.__agyPowertoolsSetCodexQuota?.')), [
+      'globalThis.__agyPowertoolsSetCodexQuota?.({"fiveHour":{"remainingFraction":0.5,"resetsAt":null}})'
+    ]);
+  } finally {
+    await stop();
     rmSync(dir, { recursive: true, force: true });
   }
 });

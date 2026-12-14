@@ -126,7 +126,7 @@ function createOverviewHarness(accountsData = null, opts = {}, hooks = {}) {
   });
 
   vm.runInContext(i18nCode, context);
-  vm.runInContext(`(() => { ${dashboardCode}\n${helperCode}\nglobalThis.__agyDashboard = { modelIdentity, timestampToMs, resolveWeeklyQuotaWindow, dateRange, summarizeRequests, subscriptionIdentity, distributionModels, summarizeDevices, distributionDevices, projectIdentity, summarizeProjects, distributionProjects }; globalThis.__agyAccounts = { quotaGroupMeta, resolveModelQuotaGroup, accountBucketStatus, summarizeAccountQuota, formatRelativeTime, formatResetCountdown, formatCompactCountdown, accountInitials, selectAutoSwitchCandidate }; })();`, context);
+  vm.runInContext(`(() => { ${dashboardCode}\n${helperCode}\nglobalThis.__agyDashboard = { modelIdentity, timestampToMs, resolveWeeklyQuotaWindow, dateRange, summarizeRequests, subscriptionIdentity, distributionModels, summarizeDevices, distributionDevices, projectIdentity, summarizeProjects, distributionProjects }; globalThis.__agyAccounts = { resolveCurrentAccount, quotaGroupMeta, resolveModelQuotaGroup, accountBucketStatus, summarizeAccountQuota, formatRelativeTime, formatResetCountdown, formatCompactCountdown, accountInitials, selectAutoSwitchCandidate }; })();`, context);
   vm.runInContext(panelsCode, context);
 
   const currentOpts = {
@@ -140,7 +140,7 @@ function createOverviewHarness(accountsData = null, opts = {}, hooks = {}) {
   };
 
   const panels = context.__agyPanels({
-    version: '2.19.9',
+    version: '2.20.0-beta.7',
     t: v => context.__agyI18n.t(v, currentOpts.language),
     defaults: currentOpts,
     options: () => currentOpts,
@@ -540,6 +540,7 @@ test('Issue #275 Item 2: Model statistics TTFT P50/P90 sub-second tooltip and To
 });
 
 test('Issue #275 UI polish: Original 371-cell Heatmap restored & Usage/Device distributions split into 2 compact side-by-side cards', () => {
+  const day = 86_400_000;
   const now = Date.now();
   const sampleReq = (ts, extra = {}) => ({
     id: `r-${ts}`, timestampMs: ts, model: 'Gemini 4 Neon',
@@ -773,4 +774,98 @@ test('Issue #275 13-language localization parity (all new static strings, Priced
       else assert.equal(rendered, pack.uiEntries[en], `${lang}: uiEntries mismatch for ${en}`);
     }
   }
+});
+
+test('ProjectUsage calls useState hooks before checking D.summarizeProjects availability', () => {
+  const panelsCode = readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
+  const dashboardCode = readFileSync(new URL('../lib/dashboard.mjs', import.meta.url), 'utf8').replace(/^export\s+/gm, '');
+  const helperCode = readFileSync(new URL('../lib/account-helpers.mjs', import.meta.url), 'utf8').replace(/^export\s+/gm, '');
+  const i18nCode = readFileSync(new URL('../lib/native-i18n.js', import.meta.url), 'utf8');
+
+  const hookCounts = [];
+  let activeComp = 'root';
+  let hookIdx = 0;
+  const states = new Map();
+  const React = {
+    Fragment: Symbol.for('react.fragment'),
+    Component: class { constructor(props) { this.props = props; } },
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
+    useState: init => {
+      if (activeComp === 'ProjectUsage') hookCounts[hookCounts.length - 1] += 1;
+      const list = states.get(activeComp) || [];
+      const i = hookIdx++;
+      if (!(i in list)) list[i] = typeof init === 'function' ? init() : init;
+      states.set(activeComp, list);
+      return [list[i], v => { list[i] = typeof v === 'function' ? v(list[i]) : v; }];
+    },
+    useEffect() {},
+    useLayoutEffect() {},
+    useMemo: fn => fn(),
+    useRef: v => ({ current: v }),
+    useId: () => 'id-pu',
+    useSyncExternalStore: (_, get) => get()
+  };
+
+  const ctx = vm.createContext({
+    React, URL, Date, Intl, Math, Number, String, Array, Map, Set, Object, JSON, Promise, Error, RegExp, Symbol,
+    NodeFilter: { SHOW_TEXT: 4 },
+    MutationObserver: class { observe() {} disconnect() {} },
+    __agyToZhTw: toZhTw,
+    __agyLocalePack: getLocalePack('en') || undefined,
+    __agyInitialSettings: { language: 'en' },
+    location: { pathname: '/' },
+    document: { nodeType: 9, hidden: false, createTreeWalker: () => ({ nextNode: () => null }), querySelectorAll: () => [], createElement: () => ({ dataset: {}, remove() {} }), head: { append() {} }, querySelector: () => null, addEventListener() {}, removeEventListener() {} },
+    setInterval: () => 1, clearInterval: () => {}, setTimeout: () => 1, clearTimeout: () => {},
+    UP: 'row', TP: 'card', VP: 'section', Uy: 'button', XP: 'switch', k0: 'disclosure',
+    dq: props => ({ type: 'icon', props, children: [] }), Sy: 'tooltip',
+    navigator: { clipboard: { writeText: async () => {} } },
+    HC: 'popover', IC: 'popover-trigger', JC: 'popover-content', kT: 'select', lT: 'select-trigger', mT: 'select-menu', nT: 'select-item'
+  });
+
+  vm.runInContext(i18nCode, ctx);
+  vm.runInContext(`(() => { ${dashboardCode}\n${helperCode}\nglobalThis.__agyDashboard = { modelIdentity, timestampToMs, resolveWeeklyQuotaWindow, dateRange, summarizeRequests, subscriptionIdentity, distributionModels, summarizeDevices, distributionDevices, projectIdentity, distributionProjects }; globalThis.__agyAccounts = { resolveCurrentAccount, quotaGroupMeta, resolveModelQuotaGroup, accountBucketStatus, summarizeAccountQuota, formatRelativeTime, formatResetCountdown, formatCompactCountdown, accountInitials, selectAutoSwitchCandidate }; })();`, ctx);
+  vm.runInContext(panelsCode, ctx);
+
+  const opts = { enabled: true, language: 'en', overviewRange: '30d', titlebarQuickPanel: true, multiAccount: false, syncSharedQuotaPool: false };
+  const panels = ctx.__agyPanels({
+    version: '2.20.0-beta.17',
+    t: v => ctx.__agyI18n.t(v, 'en'),
+    defaults: opts, options: () => opts, settingsError: () => '',
+    state: () => ({ contextWindow: { maxTokens: 200000 } }),
+    accounts: () => null, account: () => null, accountFetchedAt: () => null,
+    dashboard: () => null, proxyStatus: () => null,
+    capabilities: () => ({ email: 'alice@example.com' }),
+    estimates: () => [], subscribe: () => () => {}, revision: () => 0,
+    request: () => Promise.resolve({ status: 'idle' }), change: () => Promise.resolve(),
+    loadDashboard: () => Promise.resolve(null), loadAccounts: () => Promise.resolve(null),
+    loadProxyStatus: () => Promise.resolve(null), isRemoteSsh: () => false,
+    consumeRequestedTab: () => '', consumeRequestedExternalSubagent: () => ''
+  });
+
+  const now = Date.now();
+  const dash = {
+    activeAccountEmail: 'alice@example.com',
+    requests: [{ timestampMs: now - 1000, model: 'gemini-4-neon', inputTokens: 100, cacheReadTokens: 0, outputTokens: 20, status: 'success', projectPath: '/work/alpha', projectName: 'alpha' }],
+    errors: []
+  };
+
+  const renderTree = node => {
+    if (node == null || typeof node !== 'object') return node;
+    if (Array.isArray(node)) return node.map(renderTree);
+    if (typeof node.type === 'function') {
+      const prevComp = activeComp, prevIdx = hookIdx;
+      activeComp = node.type.name || 'anon';
+      hookIdx = 0;
+      if (activeComp === 'ProjectUsage') hookCounts.push(0);
+      try { return renderTree(node.type({ ...node.props, children: node.children })); }
+      finally { activeComp = prevComp; hookIdx = prevIdx; }
+    }
+    return { ...node, children: Array.isArray(node.children) ? node.children.map(renderTree) : renderTree(node.children) };
+  };
+
+  renderTree(panels.Overview({ dashboard: dash }));
+  ctx.__agyDashboard.summarizeProjects = ctx.summarizeProjects;
+  renderTree(panels.Overview({ dashboard: dash }));
+
+  assert.deepEqual(hookCounts, [3, 3]);
 });

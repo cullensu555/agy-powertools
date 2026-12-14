@@ -136,7 +136,9 @@ test('前后端传输契约端到端回传结果（不启动真实服务）', as
   assert.deepEqual(received, { id: 1, result: { conversationId: 'sample', usedTokens: 100 } });
 });
 
-test('原生搜索组件的非空 query 经网页传输到达只读处理器', async () => {
+test('sessions.search 经网页传输到达只读处理器并原样转发查询参数', async () => {
+  // 上游已把全文搜索并入原生能力，Powertools 侧不再有搜索增强组件；
+  // 这里保住传输层 + 只读处理器的契约，避免将来接回 UI 时通道被悄悄改坏。
   let received, observed;
   const handler = createWebHostHandler({ origin, authenticate: () => true, handlers: {
     'sessions.search': request => { observed = request; return { results: [], scannedConversations: 3 }; }
@@ -148,37 +150,19 @@ test('原生搜索组件的非空 query 经网页传输到达只读处理器', a
       return new Response(res.body, { status: res.status, headers: res.headers });
     }
   });
-  const source = readFileSync(new URL('../lib/native-ui.js', import.meta.url), 'utf8');
-  const start = source.indexOf('    function NativeSearchEnhancer({ input }) {');
-  const end = source.indexOf('      if (!ready) return null;', start);
-  assert.ok(start >= 0 && end > start);
   let sequence = 0;
-  for (const [query, scope] of [['  查找  ', 'all'], ['  sample  ', 'text'], ['sample', 'code'], ['', 'all'], ['   ', 'all'], ['a', 'all']]) {
-    const effects = [], timers = [];
-    let stateIndex = 0;
-    const context = vm.createContext({
-      R: {
-        useState: value => [stateIndex++ === 1 ? scope : (typeof value === 'function' ? value() : value), () => {}],
-        useRef: value => ({ current: value }), useEffect: effect => effects.push(effect)
-      },
-      adapter: { conversationDirectory: () => ({ subagentIds: ['fixture-subagent'] }) },
-      setTimeout: callback => { timers.push(callback); return 1; }, clearTimeout() {},
-      request: async (method, params) => {
-        await send(JSON.stringify({ id: ++sequence, method, ...params }));
-        return received.result;
-      }
-    });
-    vm.runInContext(source.slice(start, end) + '}\nglobalThis.search = NativeSearchEnhancer;', context);
+  for (const [query, scope] of [['查找', 'all'], ['  sample  ', 'text'], ['sample', 'code']]) {
     observed = undefined;
-    context.search({ input: { value: query } });
-    effects[1]();
-    for (const timer of timers) await timer();
-    if (!query.trim() || query.trim() === 'a') {
-      assert.equal(observed, undefined);
-    } else {
-      assert.deepEqual(observed, { id: sequence, method: 'sessions.search', query: query.trim(), scope, excludeIds: ['fixture-subagent'], maxResults: 24 });
-      assert.equal(received.result.scannedConversations, 3);
-    }
+    received = undefined;
+    await send(JSON.stringify({ id: ++sequence, method: 'sessions.search',
+      query: query.trim(), scope, excludeIds: ['fixture-subagent'], maxResults: 24 }));
+    assert.deepEqual(observed, { id: sequence, method: 'sessions.search',
+      query: query.trim(), scope, excludeIds: ['fixture-subagent'], maxResults: 24 });
+    assert.equal(received.result.scannedConversations, 3);
+  }
+  // 只读边界：这条通道不能顺带执行写操作。
+  for (const method of ['file.open', 'command.execute', 'conversation.revert']) {
+    assert.throws(() => validateWebHostRequest({ id: 1, method }));
   }
 });
 

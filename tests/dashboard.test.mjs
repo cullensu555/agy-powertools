@@ -110,6 +110,23 @@ test('model effort variants aggregate with catalog entries and preserve unpriced
  assert.equal(summarizeRequests([{model:'x',timestampMs:1,inputTokens:1}],{start:0,end:2}).cost,null);
 });
 
+test('summarizeRequests filters by usage source within the existing date range', () => {
+  const requests = [
+    { id: 'desktop', timestampMs: 1, inputTokens: 10, source: 'app' },
+    { id: 'cli', timestampMs: 2, inputTokens: 20, source: 'cli' },
+    { id: 'legacy', timestampMs: 3, inputTokens: 30 },
+    { id: 'excluded', timestampMs: 4, inputTokens: 40, source: 'cli' }
+  ];
+  const range = { start: 0, end: 4, match: r => r.timestampMs < 4 };
+  const all = summarizeRequests(requests, range, [], { source: 'all' });
+  const app = summarizeRequests(requests, range, [], { source: 'app' });
+  const cli = summarizeRequests(requests, range, [], { source: 'cli' });
+  assert.deepEqual(all.requests.map(r => r.id), ['desktop', 'cli', 'legacy']);
+  assert.deepEqual(app.requests.map(r => r.id), ['desktop', 'legacy']);
+  assert.deepEqual(cli.requests.map(r => r.id), ['cli']);
+  assert.deepEqual([all.tokens, app.tokens, cli.tokens], [60, 40, 20]);
+});
+
 test('membership style uses explicit native tier identity and never guesses Ultra multipliers',()=>{
  assert.deepEqual(subscriptionIdentity({name:'Google AI Ultra',id:'g1-ultra-tier'}),{family:'ultra',multiplier:null,style:'ultra',label:'Google AI Ultra',id:'g1-ultra-tier'});
  assert.equal(subscriptionIdentity({name:'Google AI Pro'}).family,'pro');
@@ -117,6 +134,30 @@ test('membership style uses explicit native tier identity and never guesses Ultr
  assert.equal(subscriptionIdentity({id:'g1-ultra-20x-tier'}).label,'Google AI Ultra 20x');
  assert.equal(subscriptionIdentity({name:'Google AI Ultra',description:'20 TB storage'}).multiplier,null);
  assert.equal(subscriptionIdentity({name:'Google AI Ultra (20x)'}).multiplier,20);assert.equal(subscriptionIdentity({}).family,'unknown');
+ assert.deepEqual(
+  subscriptionIdentity({name:'Google AI Ultra',id:'g1-ultra-tier',upgradeSubscriptionText:'You are subscribed to the best Google AI plan.'}),
+  {family:'ultra',multiplier:20,style:'ultra20',label:'Google AI Ultra 20x',id:'g1-ultra-tier'}
+ );
+ assert.deepEqual(
+  subscriptionIdentity({name:'Google AI Ultra',id:'g1-ultra-tier',upgradeSubscriptionText:'You are subscribed to the best Google AI plan.',upgradeSubscriptionUri:'https://one.google.com/plans'}),
+  {family:'ultra',multiplier:20,style:'ultra20',label:'Google AI Ultra 20x',id:'g1-ultra-tier'}
+ );
+ assert.deepEqual(
+  subscriptionIdentity({name:'Google AI Ultra',id:'g1-ultra-tier',upgradeSubscriptionText:'You have the highest rate limits.'}),
+  {family:'ultra',multiplier:null,style:'ultra',label:'Google AI Ultra',id:'g1-ultra-tier'}
+ );
+ assert.deepEqual(
+  subscriptionIdentity({name:'Google AI Ultra',id:'g1-ultra-tier',upgradeSubscriptionText:'You can upgrade to a higher Google AI Ultra plan to receive the highest rate limits.',upgradeSubscriptionUri:'https://one.google.com/explore-plan/gemini-advanced'}),
+  {family:'ultra',multiplier:5,style:'ultra5',label:'Google AI Ultra 5x',id:'g1-ultra-tier'}
+ );
+ assert.deepEqual(
+  subscriptionIdentity({name:'Google AI Ultra',id:'g1-ultra-tier',upgradeSubscriptionText:'Upgrade now for the highest rate limits.'}),
+  {family:'ultra',multiplier:5,style:'ultra5',label:'Google AI Ultra 5x',id:'g1-ultra-tier'}
+ );
+ assert.deepEqual(
+  subscriptionIdentity({name:'Google AI Ultra',id:'g1-ultra-lite-tier'}),
+  {family:'ultra',multiplier:5,style:'ultra5',label:'Google AI Ultra 5x',id:'g1-ultra-lite-tier'}
+ );
 });
 
 test('empty custom dates do not start at the Unix epoch and reversed dates are inclusive',()=>{
@@ -490,7 +531,7 @@ test('robustPeakTps filters short-stream inflation and isolated buffered spikes 
   ];
   assert.equal(robustPeakTps(shortOnly), 100);
 
-  // 6. summarizeRequests uses robustPeakTps and defensively normalizes stale buffered-tail rows in avgTps and peakTps
+  // 6. The dashboard uses the same sustained, filtered samples for both speeds.
   const staleTail = {
     model: 'Gemini 4 Neon (High)',
     timestampMs: 5000,
@@ -507,16 +548,16 @@ test('robustPeakTps filters short-stream inflation and isolated buffered spikes 
   };
   assert.equal(isBufferedTailFlush(1707, 865, 18492), true);
   assert.equal(resolveRequestSpeed({ outputTokens: 1707, ttftMs: 17627, streamingMs: 865 }).tps, 92.3);
-  const summary = summarizeRequests([
+  const rows = [
     ...neonRows.map((r, idx) => ({ ...r, model: 'Gemini 4 Neon (High)', timestampMs: 1000 + idx * 100, inputTokens: 100, status: 'success' })),
     staleTail
-  ], { start: 0, end: 10000 });
+  ];
+  const summary = summarizeRequests(rows, { start: 0, end: 10000 });
   const neon = summary.models.find(m => m.id === 'gemini-4-neon');
-  assert.equal(neon.peakTps, 165);
-  // The stale buffered tail counts as whole-request timing and is excluded when genuine streams exist.
-  const expectedOut = neonRows.reduce((s, r) => s + r.outputTokens, 0);
-  const expectedDur = neonRows.reduce((s, r) => s + r.tpsDurationMs, 0);
-  assert.ok(Math.abs(neon.avgTps - expectedOut * 1000 / expectedDur) < 1e-9);
+  for (const stats of [neon, summarizeDevices(rows)[0]]) {
+    assert.equal(stats.peakTps, 165);
+    assert.equal(stats.avgTps, 140);
+  }
   const fallback = summarizeRequests([staleTail], { start: 0, end: 10000 });
   assert.equal(fallback.models[0].avgTps, 1707 * 1000 / 18492);
 });
@@ -684,7 +725,7 @@ test('summarizeRequests computes buffered-tail-aware per-model avgTtftMs while i
     { model: 'Gemini 4 Neon (High)', timestampMs: base + 6000, inputTokens: 100, outputTokens: 100, ttftMs: null, streamingMs: 1000, durationMs: 1000, status: 'success' },
     { model: 'Gemini 4 Neon (High)', timestampMs: base + 6200, inputTokens: 100, outputTokens: 100, ttftMs: 0, streamingMs: 1000, durationMs: 1000, status: 'success' }
   ];
-  const summary = summarizeRequests(requests, { start: base, end: base + 10000 }, [{ modelId: 'gemini-4-argon', label: 'Gemini 4 Argon' }]);
+  const summary = summarizeRequests(requests.reverse(), { start: base, end: base + 10000 }, [{ modelId: 'gemini-4-argon', label: 'Gemini 4 Argon' }]);
   const hydrogen = summary.models.find(m => m.id === 'gemini-4-hydrogen');
   const carbon = summary.models.find(m => m.id === 'gemini-4-carbon');
   const neon = summary.models.find(m => m.id === 'gemini-4-neon');
@@ -693,6 +734,28 @@ test('summarizeRequests computes buffered-tail-aware per-model avgTtftMs while i
   assert.equal(carbon.avgTtftMs, 15000);
   assert.equal(neon.avgTtftMs, null);
   assert.equal(argon.avgTtftMs, null);
+  const stats = ({ avgTtftMs, p50TtftMs, p90TtftMs, lastTtftMs, bufferedTtftCount }) =>
+    [avgTtftMs, p50TtftMs, p90TtftMs, lastTtftMs, bufferedTtftCount];
+  assert.deepEqual(stats(summary), [2000, 2000, 2640, 2800, 4]);
+  assert.deepEqual(stats(hydrogen), [2000, 2000, 2640, 2800, 2]);
+  assert.deepEqual(stats(carbon), [15000, 15000, 15800, 16000, 2]);
+  assert.deepEqual(stats(neon), [null, null, null, null, 0]);
+  assert.deepEqual(stats(argon), [null, null, null, null, 0]);
+});
+
+test('cache anomalies compare requests within the same reasoning tier', () => {
+  const base = { conversationId: 'tier', status: 'success' };
+  const row = (id, tier, timestampMs, cacheReadTokens) => ({
+    ...base, id, model: `Gemini 4 Carbon (${tier})`, timestampMs, inputTokens: 22000 - cacheReadTokens, cacheReadTokens
+  });
+  const anomalies = annotateCacheAnomalies([
+    row('medium-warm', 'Medium', 1000, 20000),
+    row('high-cold', 'High', 2000, 0),
+    row('high-warm', 'High', 3000, 21000),
+    row('high-cleared', 'High', 4000, 0)
+  ]);
+  assert.equal(anomalies.has('high-cold'), false);
+  assert.equal(anomalies.get('high-cleared')?.kind, 'cleared');
 });
 
 test('resolveRequestSpeed returns null tps for zero-output timed requests instead of 0 tok/s', () => {

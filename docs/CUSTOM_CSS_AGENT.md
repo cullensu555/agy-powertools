@@ -4,12 +4,16 @@ Agy Powertools supports persistent, hot-reloaded user CSS stored outside the plu
 
 ## File Location & Lifecycle
 
-- **Windows**: `%USERPROFILE%\.gemini\antigravity\plugin_data\agy-powertools\custom.css`
-- **macOS / Linux**: `~/.gemini/antigravity/plugin_data/agy-powertools/custom.css`
-- **Limit**: 256 KB UTF-8 text.
-- **Hot-reload**: Saving `custom.css` on disk (or saving in **Powertools -> Settings -> General -> Custom CSS**) automatically injects `<style id="agy-powertools-custom-css">` into all open Antigravity Hub and Swarm windows within ~4 seconds, with no app restart required.
-- **Safety Kill-Switch**: Toggling **Custom CSS** off (or disabling Powertools) immediately removes the injected `<style>` tag without deleting your `custom.css` file.
-- **Recovery**: If a rule accidentally hides Powertools Settings (`[data-agy-management-page]`), clear or delete `custom.css` in the Powertools data folder, or disable Powertools via the Sidecar to recover immediately.
+- **Default theme (`default`)**:
+  - **Windows**: `%USERPROFILE%\.gemini\antigravity\plugin_data\agy-powertools\custom.css`
+  - **macOS / Linux**: `~/.gemini/antigravity/plugin_data/agy-powertools/custom.css`
+- **Built-in presets & user custom themes**:
+  - Stored in `<dataDir>/themes/<id>.css` (for example `themes/warm-paper.css`, `themes/morandi.css`, or custom theme files listed in `themes/index.json`).
+  - Only the currently selected theme's `.css` file is injected live (single-layer WYSIWYG model).
+- **Limit**: 256 KB UTF-8 text per theme file.
+- **Hot-reload**: Saving the active theme's `.css` file on disk (or saving in **Powertools -> Settings -> General -> Custom CSS**) automatically injects `<style id="agy-powertools-custom-css">` into all open Antigravity Hub and Swarm windows within ~4 seconds, with no app restart required.
+- **Safety Kill-Switch**: Toggling **Custom CSS** off (or disabling Powertools) immediately removes the injected `<style>` tag without deleting your `.css` files.
+- **Recovery**: If a rule accidentally hides Powertools Settings (`[data-agy-management-page]`), clear or delete the active theme `.css` file (`custom.css` or `themes/<id>.css`) in the Powertools data folder, reset a modified built-in preset, or disable Powertools via the Sidecar to recover immediately.
 
 ## Guidelines for AI Agents Editing `custom.css`
 
@@ -18,7 +22,7 @@ Agy Powertools supports persistent, hot-reloaded user CSS stored outside the plu
 3. Add a short comment above each rule block explaining what it customizes so the user can edit or remove rules later.
 4. Use `!important` sparingly and only when overriding inline styles, theme variables on `body[data-agy-theme]`, or high-specificity utility classes.
 5. Never hide `[data-agy-management-page]` or Settings controls globally so the user can always toggle or reset Custom CSS.
-6. **Theme Variable Scope**: Antigravity applies `.dark` on `<html>` (`:root.dark`) while defining live theme variables (`--background`, `--sidebar`, `--card`, `--card-border`, `--card-edge`, `--sidebar-secondary`, `--onyx-frame`, `--onyx-well`, `--onyx-raised`, `--onyx-selected`, `--onyx-key`, etc.) on `body[data-agy-theme]`. Always target `:root, body, body[data-agy-theme]` (light) and `:root.dark, :root.dark body, :root.dark body[data-agy-theme], body.dark, body[data-agy-theme].dark` (dark) with `!important` on custom-property declarations so dark mode does not fall back to light variables on `<body>`.
+6. **Theme Variable Scope**: Antigravity applies `.dark` on `<html>` (`:root.dark`) while defining live theme variables (`--background`, `--sidebar`, `--card`, `--card-border`, `--card-edge`, `--sidebar-secondary`, `--onyx-frame`, `--onyx-well`, `--onyx-raised`, `--onyx-selected`, `--onyx-key`, etc.) on `body[data-agy-theme]`. If a light block targets `body, body[data-agy-theme]` while the dark block only targets `:root.dark, body.dark`, `<body>` in dark mode still matches the light block and overrides inherited dark variables back to light colors. Always target `:root, body, body[data-agy-theme]` (light) and `:root.dark, :root.dark body, :root.dark body[data-agy-theme], body.dark, body[data-agy-theme].dark` (dark) with `!important` on custom-property declarations.
 
 ## Verified Stable Selectors
 
@@ -31,6 +35,7 @@ Agy Powertools supports persistent, hot-reloaded user CSS stored outside the plu
 | Composer card container | `.surface-composer-card` | Chat input box card. |
 | User message bubble | `[data-testid="user-input-step"]` | User prompt message blocks in conversation view. |
 | Assistant response block | `[data-testid="agent-response"]` | Assistant reply container. |
+| Home screen greeting heading | `[data-testid="home-screen"] h1, [data-testid="home-view"] h1, [data-testid="welcome-screen"] h1` | Welcome heading on the Antigravity start screen (text can also be customized via `custom-i18n.json`). |
 | Powertools management page | `[data-agy-management-page]` | Full Powertools dashboard & settings page. |
 
 ## Common Recipes

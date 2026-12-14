@@ -11,6 +11,8 @@ import {
   buildCodexChildEnv,
   buildCodexResumeCommand,
   clearCodexCaches,
+  createCodexQuotaReader,
+  parseCodexRolloutQuota,
   CODEX_BINARY_CACHE_TTL_MS,
   CODEX_MODELS_CACHE_TTL_MS,
   detectCodexBinary,
@@ -24,6 +26,7 @@ import {
   readCodexRolloutContext,
   runCodexExec
 } from '../lib/codex-bridge.mjs';
+import { runCodexWorker } from '../lib/external-agent.mjs';
 
 function makeTempDir(prefix = 'agy-codex-test-') {
   const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -46,7 +49,7 @@ function makeFakeSpawnForNodeScript(scriptPath, expectedBin) {
   };
 }
 
-test('detectCodexBinary probes PATH, MSIX, LOCALAPPDATA, macOS/Linux paths, enforces exit code 0, and respects 20s TTL cache', async () => {
+test('detectCodexBinary probes PATH, MSIX, LOCALAPPDATA, macOS/Linux paths, enforces exit code 0, and respects the cache TTL', async () => {
   clearCodexCaches();
   let clock = 100_000;
   let probeCalls = 0;
@@ -72,7 +75,7 @@ test('detectCodexBinary probes PATH, MSIX, LOCALAPPDATA, macOS/Linux paths, enfo
   assert.equal(noneRes.fromPath, false);
   const callsAfterFirst = probeCalls;
 
-  // Within 20s TTL -> cached result, zero additional probes
+  // Within the cache TTL, reuse the result without running any probes.
   clock += CODEX_BINARY_CACHE_TTL_MS - 1000;
   const cachedRes = await detectCodexBinary({
     platform: 'win32',
@@ -177,6 +180,134 @@ test('detectCodexBinary probes PATH, MSIX, LOCALAPPDATA, macOS/Linux paths, enfo
   assert.equal(linuxRes.path, linuxBin);
   assert.equal(linuxRes.source, 'codex-cli');
   assert.equal(linuxRes.fromPath, true);
+});
+
+test('detectCodexBinary finds the Microsoft Store binary after a 3.5 second Appx probe', async t => {
+  clearCodexCaches();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const tmp = makeTempDir();
+  t.after(tmp.clean);
+  const installLocation = join(tmp.dir, 'WindowsApps', 'OpenAI.Codex');
+  const exe = join(installLocation, 'app', 'resources', 'codex.exe');
+  const appxStarted = Promise.withResolvers();
+
+  const pending = detectCodexBinary({
+    platform: 'win32',
+    home: tmp.dir,
+    env: {},
+    existsFn: path => path === exe,
+    spawnFn: (cmd, args, opts) => {
+      const child = makeIdleCodexChild();
+      child.exitCode = null;
+      const finish = (code, stdout = '') => {
+        child.stdout.end(stdout);
+        child.exitCode = code;
+        child.emit('close', code);
+      };
+      if (cmd === 'powershell.exe') {
+        assert.equal(opts.shell, false);
+        assert.match(args.at(-1), /Get-AppxPackage -Name 'OpenAI\.Codex'/);
+        setTimeout(() => finish(0, `${installLocation}\r\n`), 3_500);
+        appxStarted.resolve();
+      } else if (cmd === 'where.exe') {
+        queueMicrotask(() => finish(1));
+      } else {
+        assert.equal(cmd, exe);
+        assert.deepEqual(args, ['--version']);
+        queueMicrotask(() => finish(0, 'codex-cli 0.171.0\n'));
+      }
+      return child;
+    }
+  });
+
+  await Promise.race([appxStarted.promise, pending]);
+  t.mock.timers.tick(3_500);
+  const detected = await pending;
+  assert.equal(detected.available, true);
+  assert.equal(detected.path, exe);
+  assert.equal(detected.source, 'codex-desktop');
+});
+
+test('listCodexModels reports Appx timeouts and retries when the short binary cache expires', async t => {
+  clearCodexCaches();
+  const tmp = makeTempDir();
+  t.after(tmp.clean);
+  let clock = 100_000;
+  let appxCalls = 0;
+  const opts = {
+    platform: 'win32',
+    home: tmp.dir,
+    env: {},
+    now: () => clock,
+    existsFn: () => false,
+    execFn: async (cmd, _args, { timeoutMs }) => {
+      if (cmd === 'where.exe') return { ok: false, exitCode: 1, stdout: '' };
+      assert.equal(cmd, 'powershell.exe');
+      assert.equal(timeoutMs, 10_000);
+      appxCalls += 1;
+      return appxCalls === 1
+        ? { ok: false, timedOut: true, stdout: '' }
+        : { ok: true, exitCode: 0, stdout: '' };
+    }
+  };
+
+  const timedOut = await listCodexModels(opts);
+  assert.equal(timedOut.available, false);
+  assert.equal(timedOut.statusCode, 'windows-store-detection-timeout');
+  assert.equal(timedOut.statusMessage, 'Detection of Microsoft Store OpenAI Codex timed out. Try again shortly.');
+
+  clock += 14_999;
+  await assert.rejects(runCodexWorker({
+    target: 'codex::default',
+    prompt: 'Inspect workspace',
+    cwd: tmp.dir,
+    listCodexModelsFn: () => listCodexModels(opts)
+  }), {
+    code: 'codex-unavailable',
+    message: timedOut.statusMessage
+  });
+  assert.deepEqual(await listCodexModels(opts), timedOut);
+  assert.equal(appxCalls, 1);
+
+  clock += 1;
+  const retried = await listCodexModels(opts);
+  assert.equal(appxCalls, 2);
+  assert.equal(retried.available, false);
+  assert.equal(retried.statusCode, undefined);
+  assert.equal(retried.statusMessage, undefined);
+});
+
+test('detectCodexBinary caches a clean Appx no-match result for 120 seconds', async t => {
+  clearCodexCaches();
+  const tmp = makeTempDir();
+  t.after(tmp.clean);
+  let clock = 100_000;
+  let appxCalls = 0;
+  const opts = {
+    platform: 'win32',
+    home: tmp.dir,
+    env: {},
+    now: () => clock,
+    existsFn: () => false,
+    execFn: async cmd => {
+      if (cmd === 'where.exe') return { ok: false, exitCode: 1, stdout: '' };
+      assert.equal(cmd, 'powershell.exe');
+      appxCalls += 1;
+      return { ok: true, exitCode: 0, stdout: '' };
+    }
+  };
+
+  const missing = await detectCodexBinary(opts);
+  assert.equal(missing.available, false);
+  assert.equal(missing.statusMessage, undefined);
+
+  clock += 119_999;
+  assert.deepEqual(await detectCodexBinary(opts), missing);
+  assert.equal(appxCalls, 1);
+
+  clock += 1;
+  assert.deepEqual(await detectCodexBinary(opts), missing);
+  assert.equal(appxCalls, 2);
 });
 
 test('detectCodexBinary resolves native codex.exe from Windows npm shims and APPDATA\\npm fallback without spawning .cmd shims', async () => {
@@ -1299,7 +1430,11 @@ test('runCodexExec resume uses rollout delta when turn.completed usage is thread
       now: () => {
         nowCalls += 1;
         return nowCalls === 1 ? 0 : 1000;
-      }
+      },
+      monotonicNow: (() => {
+        let monoCalls = 0;
+        return () => (monoCalls++ === 0 ? 0 : 1000);
+      })()
     });
 
     assert.equal(result.ok, true);
@@ -1327,6 +1462,8 @@ test('inferContextWindowLimit resolves prefixed and case-varied model slugs cons
   assert.equal(inferContextWindowLimit('cpa/o4-mini'), 258_400);
   assert.equal(inferContextWindowLimit('cpa/GPT-4.1'), 1_000_000);
   assert.equal(inferContextWindowLimit('google/Gemini-2.5-Pro'), 1_000_000);
+  assert.equal(inferContextWindowLimit('codex::deepseek/DeepSeek-V4-Chat'), 1_000_000);
+  assert.equal(inferContextWindowLimit('deepseek/deepseek-v40'), 128_000);
   assert.equal(inferContextWindowLimit('anthropic/Claude-Sonnet-4'), 200_000);
 });
 
@@ -1808,14 +1945,17 @@ test('service_tier validation, model catalog discovery, and runCodexExec arg for
     additionalSpeedTiers: ['fast', 'priority', 'ultrafast\n', { id: 42 }]
   });
   assert.equal(normalized.defaultServiceTier, 'priority');
+  // When explicit serviceTiers is present, deprecated additionalSpeedTiers must NOT duplicate it (e.g. legacy 'fast' alias for 'priority')
   assert.deepEqual(normalized.supportedServiceTiers, [
     { serviceTier: 'priority', name: 'Fast', description: '2x speed / increased usage' }
   ]);
+  // Explicit empty serviceTiers: [] means the model supports no speed tiers (ignore deprecated additionalSpeedTiers)
   assert.deepEqual(normalizeCodexModelEntry({
     id: 'no-speed-model',
     serviceTiers: [],
     additionalSpeedTiers: ['fast']
   }).supportedServiceTiers, []);
+  // Legacy Codex CLI payloads without serviceTiers still fall back to additionalSpeedTiers
   assert.deepEqual(normalizeCodexModelEntry({
     id: 'legacy-codex-model',
     additionalSpeedTiers: ['fast', 'ultrafast', 'bad\n', { id: 42 }]
@@ -1898,4 +2038,245 @@ test('service_tier validation, model catalog discovery, and runCodexExec arg for
     );
   }
   assert.equal(seenArgv.length, 3);
+});
+
+test('Issue #307: runCodexExec forwards --image and --ephemeral, disables rollout/resumeCommand when ephemeral, and rejects invalid inputs', async t => {
+  const tmp = makeTempDir('agy-codex-307-');
+  t.after(() => tmp.clean());
+  const imgA = join(tmp.dir, 'design.png');
+  const imgB = join(tmp.dir, 'error.jpg');
+  writeFileSync(imgA, 'png');
+  writeFileSync(imgB, 'jpg');
+
+  const seenArgv = [];
+  const spawnFake = (_bin, args) => {
+    seenArgv.push(args);
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.stdin = new PassThrough();
+    child.exitCode = null;
+    child.killed = false;
+    child.kill = () => { child.killed = true; child.exitCode = 1; child.emit('close', 1); };
+    child.stdin.end = (_d, _e, cb) => {
+      if (typeof cb === 'function') cb(null);
+      setImmediate(() => {
+        child.stdout.write(JSON.stringify({ type: 'thread.started', thread_id: 'thread_ephem_307' }) + '\n');
+        child.stdout.write(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'looks good' } }) + '\n');
+        child.stdout.end(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 12, output_tokens: 4 } }) + '\n');
+        child.exitCode = 0;
+        child.emit('close', 0);
+      });
+    };
+    return child;
+  };
+
+  // Fresh ephemeral run with 2 images (relative + absolute, duplicate deduped)
+  const res1 = await runCodexExec({
+    binPath: '/usr/local/bin/codex',
+    prompt: 'inspect screenshots',
+    cwd: tmp.dir,
+    permission: 'full-access',
+    images: ['design.png', imgB, imgA],
+    ephemeral: true,
+    platform: 'darwin',
+    spawnFn: spawnFake
+  });
+  assert.equal(res1.ok, true);
+  assert.equal(res1.ephemeral, true);
+  assert.equal(res1.resumable, false);
+  assert.equal(res1.resumeCommand, '');
+  assert.equal(seenArgv[0].includes('--ephemeral'), true);
+  assert.equal(seenArgv[0][seenArgv[0].indexOf('-s') + 1], 'danger-full-access');
+  const imgFlags = [];
+  for (let i = 0; i < seenArgv[0].length; i++) {
+    if (seenArgv[0][i] === '--image') imgFlags.push(seenArgv[0][i + 1]);
+  }
+  assert.deepEqual(imgFlags, [imgA, imgB]);
+
+  // Resume run with --image (non-ephemeral keeps resumeCommand)
+  const res2 = await runCodexExec({
+    binPath: '/usr/local/bin/codex',
+    prompt: 'follow-up image',
+    cwd: tmp.dir,
+    sessionId: 'thread_resume_307',
+    permission: 'full-access',
+    images: [imgA],
+    ephemeral: false,
+    platform: 'darwin',
+    spawnFn: spawnFake
+  });
+  assert.equal(res2.ok, true);
+  assert.equal(seenArgv[1].includes('--ephemeral'), false);
+  assert.equal(seenArgv[1].includes('--image'), true);
+  assert.ok(seenArgv[1].includes('sandbox_mode="danger-full-access"'));
+  assert.match(res2.resumeCommand, /thread_ephem_307|thread_resume_307/);
+
+  // Validation errors
+  await assert.rejects(
+    runCodexExec({ binPath: '/usr/local/bin/codex', prompt: 'x', cwd: tmp.dir, images: ['missing.png'], spawnFn: spawnFake }),
+    { code: 'invalid-image' }
+  );
+  await assert.rejects(
+    runCodexExec({ binPath: '/usr/local/bin/codex', prompt: 'x', cwd: tmp.dir, images: [tmp.dir], spawnFn: spawnFake }),
+    { code: 'invalid-image' }
+  );
+  await assert.rejects(
+    runCodexExec({ binPath: '/usr/local/bin/codex', prompt: 'x', cwd: tmp.dir, ephemeral: 'yes', spawnFn: spawnFake }),
+    { code: 'invalid-ephemeral' }
+  );
+});
+
+function rolloutQuotaLine(observedAt, primary, secondary, limitId = 'codex') {
+  return JSON.stringify({ timestamp: new Date(observedAt).toISOString(), payload: { rate_limits: { limit_id: limitId, primary, secondary } } });
+}
+
+test('rollout quota selects valid Codex windows by duration and ignores premium and broken events', () => {
+  const now = Date.now();
+  const fiveHour = { window_minutes: 300, used_percent: 25, resets_at: 12345 };
+  const weekly = { window_minutes: 10080, used_percent: 50, resets_at: 67890 };
+  const dual = rolloutQuotaLine(now, weekly, fiveHour);
+  assert.deepEqual(parseCodexRolloutQuota([dual, rolloutQuotaLine(now + 1, null, null, 'premium'), '{"rate_limits":'].join('\n')), {
+    observedAt: now,
+    quota: { fiveHour: { remainingFraction: 0.75, resetsAt: 12345 }, weekly: { remainingFraction: 0.5, resetsAt: 67890 } }
+  });
+  const single = rolloutQuotaLine(now + 1, null, { ...weekly, used_percent: 110, resets_at: null });
+  assert.deepEqual(parseCodexRolloutQuota(`${dual}\n${single}`)?.quota, { weekly: { remainingFraction: 0, resetsAt: null } });
+  assert.equal(parseCodexRolloutQuota(rolloutQuotaLine(now, { ...fiveHour, window_minutes: 60 }, { ...weekly, used_percent: null })), null);
+  assert.equal(parseCodexRolloutQuota(rolloutQuotaLine(now, null, null)), null);
+  assert.deepEqual(parseCodexRolloutQuota(rolloutQuotaLine(now, fiveHour, null, null))?.quota,
+    { fiveHour: { remainingFraction: 0.75, resetsAt: 12345 } });
+});
+
+test('Codex quota uses bounded recent rollout data, then coalesces and throttles app-server refresh', async () => {
+  const { dir, clean } = makeTempDir();
+  try {
+    let clock = Date.now();
+    const sdkDate = new Date(clock);
+    const env = { ...process.env, CODEX_HOME: dir, HTTPS_PROXY: 'http://127.0.0.1:9' };
+    const day = join(dir, 'sessions', String(sdkDate.getFullYear()), String(sdkDate.getMonth() + 1).padStart(2, '0'), String(sdkDate.getDate()).padStart(2, '0'));
+    mkdirSync(day, { recursive: true });
+    const rollout = join(day, 'rollout-test.jsonl');
+    const reset = Math.floor(clock / 1000) + 10000;
+    const fiveHour = { window_minutes: 300, used_percent: 25, resets_at: reset };
+    writeFileSync(rollout, `${'x'.repeat(300 * 1024)}\n${rolloutQuotaLine(clock, fiveHour, null)}\n`);
+    const methods = [];
+    let detects = 0;
+    let signedIn = true;
+    let legacyRpc = false;
+    const read = createCodexQuotaReader({
+      env, now: () => clock,
+      detectBinary: async () => { detects++; return { available: true, path: 'test-codex' }; },
+      spawnFn(cmd, args) {
+        assert.equal(cmd, 'test-codex');
+        assert.deepEqual(args, ['app-server', '--listen', 'stdio://']);
+        const child = Object.assign(new EventEmitter(), {
+          stdout: new PassThrough(), stderr: new PassThrough(), stdin: new PassThrough(), exitCode: null, signalCode: null
+        });
+        child.stdin.on('end', () => { child.exitCode = 0; child.emit('close'); });
+        child.stdin.on('data', bytes => {
+          const message = JSON.parse(bytes);
+          methods.push(message.method);
+          if (!message.id) return;
+          const limits = { primary: { windowDurationMins: 10080, usedPercent: 50, resetsAt: reset } };
+          const result = legacyRpc ? { rateLimits: limits } : { rateLimitsByLimitId: { codex: limits } };
+          const reply = message.id === 1 ? { result: {} } : signedIn ? { result } : { error: { message: 'Not signed in' } };
+          queueMicrotask(() => child.stdout.write(`${JSON.stringify({ id: message.id, ...reply })}\n`));
+        });
+        return child;
+      }
+    });
+    assert.deepEqual(await read(), { fiveHour: { remainingFraction: 0.75, resetsAt: reset } });
+    assert.equal(detects, 0);
+    clock += 1000;
+    appendFileSync(rollout, `${rolloutQuotaLine(clock, { ...fiveHour, used_percent: 50 }, null)}\n`);
+    assert.equal((await read({ finishedAt: clock })).fiveHour.remainingFraction, 0.5);
+    const initial = read({ force: true });
+    assert.equal(read({ force: true }), initial);
+    assert.deepEqual(await initial, { weekly: { remainingFraction: 0.5, resetsAt: reset } });
+    assert.deepEqual(methods, ['initialize', 'notifications/initialized', 'account/rateLimits/read']);
+    clock += 1000;
+    await read({ finishedAt: clock, ephemeral: true });
+    assert.equal(detects, 1);
+    clock += 3 * 60_000;
+    legacyRpc = true;
+    assert.deepEqual(await read({ finishedAt: clock, ephemeral: true }), { weekly: { remainingFraction: 0.5, resetsAt: reset } });
+    assert.equal(detects, 2);
+    clock += 6 * 60_000;
+    signedIn = false;
+    assert.equal(await read(), null);
+    assert.equal(detects, 3);
+  } finally { clean(); }
+});
+
+test('missing or unavailable Codex is quiet and the failed discovery is throttled', async () => {
+  const { dir, clean } = makeTempDir();
+  try {
+    let attempts = 0;
+    const read = createCodexQuotaReader({ env: { CODEX_HOME: dir }, detectBinary: async () => {
+      if (++attempts === 1) throw new Error('Unavailable');
+      return { available: false };
+    } });
+    assert.equal(await read(), null);
+    assert.equal(await read({ force: true }), null);
+    assert.equal(attempts, 1);
+    const missing = createCodexQuotaReader({ env: { CODEX_HOME: dir }, detectBinary: async () => ({ available: false }),
+      spawnFn() { assert.fail('Absent CLI must not launch'); } });
+    assert.equal(await missing({ ephemeral: true }), null);
+  } finally { clean(); }
+});
+
+test('runCodexExec speedTps excludes startup latency and unioned parallel local tool intervals', async () => {
+  const tmp = makeTempDir('agy-codex-decode-tps-');
+  try {
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.stdin = new PassThrough();
+    child.exitCode = null;
+    child.killed = false;
+    child.kill = () => { child.killed = true; };
+
+    let monoClock = 0;
+    const emitEventAt = (atMs, event) => {
+      monoClock = atMs;
+      child.stdout.write(`${JSON.stringify(event)}\n`);
+    };
+
+    child.stdin.end = (_data, _enc, cb) => {
+      setImmediate(() => {
+        if (typeof cb === 'function') cb(null);
+        // 500ms CLI cold startup before turn starts
+        emitEventAt(400, { type: 'thread.started', thread_id: 'thr_speed_union' });
+        emitEventAt(500, { type: 'turn.started' });
+        emitEventAt(700, { type: 'item.completed', item: { id: 'r1', type: 'reasoning', text: 'Planning commands.' } });
+        // Two overlapping parallel local tools: [700..1500] and [900..1700] => union is 1000ms (not 1600ms)
+        emitEventAt(700, { type: 'item.started', item: { id: 'c1', type: 'command_execution' } });
+        emitEventAt(900, { type: 'item.started', item: { id: 'f1', type: 'file_change' } });
+        emitEventAt(1500, { type: 'item.completed', item: { id: 'c1', type: 'command_execution', command: 'echo ok', exit_code: 0 } });
+        emitEventAt(1700, { type: 'item.completed', item: { id: 'f1', type: 'file_change', changes: [] } });
+        emitEventAt(2500, { type: 'item.completed', item: { id: 'a1', type: 'agent_message', text: 'Done.' } });
+        // Active turn window = 2500 - 500 = 2000ms; minus unioned local tools (1000ms) = 1000ms model generation -> 120 tok/s
+        emitEventAt(2500, { type: 'turn.completed', usage: { input_tokens: 1000, cached_input_tokens: 0, output_tokens: 120 } });
+        child.stdout.end();
+        child.exitCode = 0;
+        child.emit('close', 0);
+      });
+    };
+
+    const res = await runCodexExec({
+      binPath: join(tmp.dir, 'codex'),
+      prompt: 'Measure active generation speed',
+      cwd: tmp.dir,
+      spawnFn: () => child,
+      now: (() => { let c = 0; return () => (c++ === 0 ? 0 : 2500); })(),
+      monotonicNow: () => monoClock
+    });
+
+    assert.equal(res.ok, true);
+    assert.equal(res.durationMs, 2500);
+    assert.equal(res.speedTps, 120);
+  } finally {
+    tmp.clean();
+  }
 });

@@ -128,6 +128,7 @@ test('multi-machine sync merges 3 machines sharing one accountEmail, deduplicate
     const pc2Requests = preparePeerRequests([
       {
         id: 'req-pc2-work',
+        source: 'cli',
         conversationId: 'conv-work-1',
         timestampMs: nowMs - 30000,
         model: 'Gemini 4 Carbon (High)',
@@ -182,13 +183,15 @@ test('multi-machine sync merges 3 machines sharing one accountEmail, deduplicate
     });
 
     const remoteBridge = {
-      async dashboard(host) {
+      async dashboard(host, { includeCli }) {
         assert.equal(host, 'nas');
+        assert.equal(includeCli, settings.get().includeCliUsage);
         return {
           remoteAccount: { email: 'user@example.com', tokenMtimeMs: nowMs - 60000 },
           requests: [
             {
               id: 'req-nas-1',
+              source: 'cli',
               conversationId: 'nas-conv-1',
               timestampMs: nowMs - 15000,
               model: 'Gemini 4 Neon (High)',
@@ -226,6 +229,8 @@ test('multi-machine sync merges 3 machines sharing one accountEmail, deduplicate
     const dupRow = merged.requests.find(r => r.id === 'req-pc1-desktop');
     assert.equal(dupRow.inputTokens, 1000);
     assert.equal(dupRow.isRemotePeer, false);
+    assert.equal(dupRow.source, 'app');
+    assert.ok(merged.requests.filter(r => r.id !== dupRow.id).every(r => r.source === 'cli'));
 
     // Every request across all 3 devices keeps accountEmail 'user@example.com'
     for (const r of merged.requests) {
@@ -241,6 +246,7 @@ test('multi-machine sync merges 3 machines sharing one accountEmail, deduplicate
     assert.ok(peerRetryErr);
     assert.equal(peerRetryErr.status, 'error');
     assert.equal(peerRetryErr.deviceName, 'PC-Boulot');
+    assert.ok(merged.errors.every(e => e.source === 'cli'));
 
     // Local snapshot file was exported to sharedSyncDir without overwriting again when unchanged
     const pc1Id = coordinator.identity().deviceId;
@@ -250,11 +256,24 @@ test('multi-machine sync merges 3 machines sharing one accountEmail, deduplicate
     assert.equal(exportedPayload.schemaVersion, SYNC_SCHEMA_VERSION);
     assert.equal(exportedPayload.deviceName, 'PC-Perso');
     assert.equal(exportedPayload.requests.length, 2);
+    assert.deepEqual(exportedPayload.requests.map(r => r.source), ['cli', 'app']);
 
     const localMtime = statSync(localSnapshotPath).mtimeMs;
     coordinator.mergedDashboard({ maxAgeMs: 5000, activeEmail: 'user@example.com' });
     await coordinator.flushPendingSync();
     assert.equal(statSync(localSnapshotPath).mtimeMs, localMtime);
+
+    settings.set({ includeCliUsage: false });
+    const desktopOnly = coordinator.mergedDashboard({ maxAgeMs: 5000 });
+    assert.deepEqual(desktopOnly.requests.map(r => r.id), ['req-pc1-desktop']);
+    assert.equal(desktopOnly.totalErrors, 0);
+    assert.equal(desktopOnly.devices.find(d => d.deviceName === 'nas').requestCount, 0);
+    await coordinator.flushPendingSync();
+    const desktopSync = await coordinator.syncNow();
+    assert.equal(desktopSync.localRequestCount, 1);
+    assert.equal(desktopSync.sshCollected[0].requestCount, 0);
+    assert.deepEqual(JSON.parse(readFileSync(localSnapshotPath, 'utf8')).requests.map(r => r.source), ['app']);
+    assert.deepEqual(readPeerSnapshots([sharedSyncDir]).requests.filter(r => r.isRemotePeer && r.deviceName === 'nas'), []);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -267,6 +286,7 @@ test('privacy mode strips error messages, clears retryErrors, and hashes convers
     const prepared = preparePeerRequests([
       {
         id: 'req-err-1',
+        source: 'cli',
         conversationId: 'secret-company-conv-uuid',
         timestampMs: now - 1000,
         model: 'Gemini 4 Carbon (High)',
@@ -287,6 +307,7 @@ test('privacy mode strips error messages, clears retryErrors, and hashes convers
 
     assert.equal(prepared.length, 1);
     assert.equal(prepared[0].status, 'error');
+    assert.equal(prepared[0].source, 'cli');
     assert.equal(prepared[0].error, '');
     assert.deepEqual(prepared[0].retryErrors, []);
     assert.match(prepared[0].conversationId, /^anon-[0-9a-f]{16}$/);
@@ -296,14 +317,16 @@ test('privacy mode strips error messages, clears retryErrors, and hashes convers
       deviceId: 'dev-priv-1234',
       deviceName: 'Work-PC',
       privacyMode: true,
-      requests: prepared,
+      requests: [{ ...prepared[0], error: 'sensitive existing snapshot error', retryErrors: ['sensitive retry'] }],
       now
     });
     writePeerSnapshot(dir, 'device-dev-priv-1234.json', snapshot);
     const read = readPeerSnapshots([dir], { now });
     assert.equal(read.peers.length, 1);
     assert.equal(read.peers[0].privacyMode, true);
+    assert.equal(read.requests[0].source, 'cli');
     assert.equal(read.requests[0].error, '');
+    assert.deepEqual(read.requests[0].retryErrors, []);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -444,7 +467,19 @@ test('scripts/sync.mjs CLI supports init, set-dir, add-ssh, remove-ssh, sync, st
 
     // Multi-account mode enabled in settings must prevent CLI sync from stamping fallback email on unattributed requests
     const dataDir = join(appDataDir, 'plugin_data', 'agy-powertools');
-    createSettingsStore(dataDir).set({ multiAccount: true });
+    const cliDataDir = join(root, 'custom-cli-profile');
+    seedConversationDb(cliDataDir, 'cli-session', {
+      requestId: 'req-agy-cli', model: 'Gemini 4 Flash', inTok: 100, cacheTok: 0, outTok: 20,
+      sec: Math.floor(Date.now() / 1000) - 30
+    });
+    const options = ['export', '--home', fakeHome, '--json'];
+    const env = { ANTIGRAVITY_CLI_DATA_DIR: cliDataDir };
+    assert.equal((await runSyncCli(options, { env })).payload.localRequestCount, 2);
+    const settings = createSettingsStore(dataDir);
+    settings.set({ includeCliUsage: false, multiAccount: true });
+    const disabledExport = (await runSyncCli(options, { env })).payload;
+    assert.equal(disabledExport.localRequestCount, 1);
+    assert.deepEqual(JSON.parse(readFileSync(disabledExport.exported.path, 'utf8')).requests.map(r => r.source), ['app']);
     const multiRes = await runSyncCli(['sync', '--home', fakeHome, '--json'], { env: {} });
     assert.equal(multiRes.payload.ok, true);
 
@@ -537,7 +572,7 @@ test('syncNow skips disabled sync before reading telemetry or connecting to SSH'
   assert.equal(statSafeExists(join(dataDir, 'sync-peers')), false);
 });
 
-for (const change of ['disabling sync', 'enabling privacy']) {
+for (const change of ['disabling sync', 'enabling privacy', 'excluding CLI usage']) {
   test(`manual and background exports serialize when ${change}`, { timeout: 5000 }, async t => {
     const root = mkdtempSync(join(tmpdir(), 'agy-sync-export-race-'));
     const dataDir = join(root, 'plugin-data');
@@ -549,6 +584,9 @@ for (const change of ['disabling sync', 'enabling privacy']) {
     const originalWrite = fsPromises.writeFile;
     const writes = [];
     const rename = t.mock.method(fsPromises, 'rename');
+    const deviceFilePrefix = join(syncDir, 'device-');
+    const publishedSnapshots = () => rename.mock.calls.filter(({ arguments: [, target] }) =>
+      target.startsWith(deviceFilePrefix) && target.endsWith('.json'));
     const write = t.mock.method(fsPromises, 'writeFile', async (path, contents, options) => {
       await originalWrite(path, contents, options);
       if (!path.startsWith(syncDir) || !path.endsWith('.tmp')) return;
@@ -565,7 +603,7 @@ for (const change of ['disabling sync', 'enabling privacy']) {
       appDataDirGetter: () => appDataDir,
       settingsGetter: () => settings.get(),
       quotaTracker: { emailAt },
-      env: {},
+      env: { ANTIGRAVITY_CLI_DATA_DIR: join(root, 'cli-data') },
       home: root
     });
     let manual;
@@ -579,11 +617,17 @@ for (const change of ['disabling sync', 'enabling privacy']) {
         outTok: 50,
         sec: Math.floor(Date.now() / 1000) - 60
       });
+      seedConversationDb(join(root, 'cli-data'), 'cli-conversation', {
+        requestId: 'cli-request', model: 'Gemini 4 Flash', inTok: 10, cacheTok: 0, outTok: 10,
+        sec: Math.floor(Date.now() / 1000) - 120
+      });
       coordinator.mergedDashboard();
       await staged.promise;
       assert.equal(writes[0].requests[0].conversationId, 'private-conversation');
+      assert.deepEqual(writes[0].requests.map(r => r.source), ['app', 'cli']);
 
       if (change === 'enabling privacy') settings.set({ syncPrivacyMode: true });
+      if (change === 'excluding CLI usage') settings.set({ includeCliUsage: false });
       const beforeManual = emailAt.mock.callCount();
       manual = coordinator.syncNow();
       await Promise.resolve();
@@ -599,16 +643,20 @@ for (const change of ['disabling sync', 'enabling privacy']) {
         assert.equal(result.status.enabled, false);
         assert.equal(result.status.lastSyncedAtMs, 0);
         assert.equal(writes.length, 1);
-        assert.equal(rename.mock.callCount(), 0);
+        assert.equal(publishedSnapshots().length, 0);
         assert.deepEqual(files, []);
       } else {
         assert.equal(result.ok, true);
         assert.equal(writes.length, 2);
-        assert.equal(rename.mock.callCount(), 1, 'only the snapshot using current settings may be published');
+        assert.equal(publishedSnapshots().length, 1, 'only the snapshot using current settings may be published');
         assert.deepEqual(files, [`device-${result.status.deviceId}.json`]);
         const snapshot = JSON.parse(readFileSync(join(syncDir, files[0]), 'utf8'));
-        assert.equal(snapshot.privacyMode, true);
-        assert.match(snapshot.requests[0].conversationId, /^anon-[0-9a-f]{16}$/);
+        if (change === 'enabling privacy') {
+          assert.equal(snapshot.privacyMode, true);
+          assert.match(snapshot.requests[0].conversationId, /^anon-[0-9a-f]{16}$/);
+        } else {
+          assert.deepEqual(snapshot.requests.map(r => r.source), ['app']);
+        }
         assert.equal(statSafeExists(result.exported.path), true);
       }
     } finally {
@@ -648,7 +696,7 @@ test('disabling sync during an SSH collection skips both peer writes and later h
     remoteResult.resolve({ requests: [] });
     await coordinator.flushPendingSync();
 
-    assert.deepEqual(dashboard.mock.calls.map(call => call.arguments), [['nas', { force: false }]]);
+    assert.deepEqual(dashboard.mock.calls.map(call => call.arguments), [['nas', { force: false, includeCli: true }]]);
     assert.equal(statSafeExists(join(dataDir, 'sync-peers')), false);
     if (statSafeExists(syncDir)) assert.ok(readdirSync(syncDir).every(file => !file.startsWith('ssh-')));
   } finally {
@@ -697,7 +745,7 @@ test('manual peer refresh bypasses folder cooldown, bounds the wait and leaves S
     const refreshed = coordinator.mergedDashboard({ force: true });
     assert.deepEqual(refreshed.requests.map(r => r.id), ['new-request']);
     assert.equal(refreshed.syncStatus.sshSyncing, true);
-    assert.deepEqual(remoteDashboard.mock.calls.at(-1).arguments, ['nas', { force: true }]);
+    assert.deepEqual(remoteDashboard.mock.calls.at(-1).arguments, ['nas', { force: true, includeCli: true }]);
   } finally {
     releaseFolder.resolve();
     releaseSsh.resolve({ requests: [] });
@@ -1009,15 +1057,18 @@ test('resolveSyncDir, peer sanitization/caps, future timestamp guard, compaction
   assert.equal(Object.hasOwn(sanitized, 'evilExtraProp'), false);
   assert.equal(Object.hasOwn(sanitized, 'polluted'), false);
   assert.equal(sanitized.isRemotePeer, true);
+  assert.equal(sanitized.source, 'app');
 
   // Bogus kind is omitted; future-dated timestamps beyond max skew are rejected
   const bogusKind = sanitizePeerRequest({
     id: 'req-bogus-kind',
     timestampMs: now - 500,
     model: 'Gemini 4 Neon',
-    kind: 'injected'
+    kind: 'injected',
+    source: 'injected'
   }, { deviceId: 'peer-1', deviceName: 'Peer-1', cutoff: 0, maxTimestampMs: now + SYNC_MAX_FUTURE_SKEW_MS });
   assert.equal(Object.hasOwn(bogusKind, 'kind'), false);
+  assert.equal(bogusKind.source, 'app');
 
   const farFuture = sanitizePeerRequest({
     id: 'req-future',
@@ -1028,11 +1079,12 @@ test('resolveSyncDir, peer sanitization/caps, future timestamp guard, compaction
   assert.equal(farFuture, null, 'Future-dated peer request must be rejected');
 
   const preparedFuture = preparePeerRequests([
-    { id: 'ok-1', timestampMs: now - 1000, model: 'Gemini 4 Flash', kind: 'checkpoint', role: 'checkpoint', inputTokens: 10 },
+    { id: 'ok-1', timestampMs: now - 1000, model: 'Gemini 4 Flash', kind: 'checkpoint', role: 'checkpoint', inputTokens: 10, source: 'injected' },
     { id: 'future-1', timestampMs: now + SYNC_MAX_FUTURE_SKEW_MS + 1000, model: 'Gemini 4 Flash', inputTokens: 10 }
   ], { deviceId: 'peer-1', deviceName: 'Peer-1', now });
   assert.equal(preparedFuture.length, 1);
   assert.equal(preparedFuture[0].id, 'ok-1');
+  assert.equal(preparedFuture[0].source, 'app');
   assert.equal(preparedFuture[0].kind, 'checkpoint');
 
   const root = mkdtempSync(join(tmpdir(), 'agy-sync-hard-'));

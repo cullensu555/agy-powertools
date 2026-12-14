@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,10 +10,10 @@ import vm from 'node:vm';
 import { parseChecklist } from '../lib/progress.mjs';
 import { createPricingStore, estimateCost, parseOfficialPricing, parsePartnerPricing, resolveRate } from '../lib/pricing.mjs';
 import { createQuotaTracker } from '../lib/quota.mjs';
-import { requestEvents, resolveUsageDataDirs, usageDashboard } from '../lib/analytics.mjs';
+import { flushPendingAnalyticsWrites, requestEvents, resolveUsageDataDirs, usageDashboard } from '../lib/analytics.mjs';
 import { classifyCheckpoint, readDatabase } from '../lib/database.mjs';
 import { annotateCacheAnomalies, robustPeakTps, summarizeRequests } from '../lib/dashboard.mjs';
-import { startNativeIntegration } from '../lib/native-host.mjs';
+import { conversationStateFilesStamp, startNativeIntegration } from '../lib/native-host.mjs';
 import { buildPeerSnapshot, writePeerSnapshot } from '../lib/usage-sync.mjs';
 test('buffered provider responses use whole-request timing while genuine streamed responses exclude TTFT',()=>{
  const events=requestEvents({generations:[
@@ -203,21 +203,38 @@ test('usageDashboard merges Desktop and Antigravity CLI SQLite conversations, up
     assert.deepEqual(resolveUsageDataDirs(isolatedDir,{env:{}}),[isolatedDir]);
     assert.deepEqual(resolveUsageDataDirs(isolatedDir,{env:{ANTIGRAVITY_CLI_DATA_DIR:cliDir}}),[isolatedDir,cliDir]);
     assert.deepEqual(resolveUsageDataDirs(appDir,{env:{ANTIGRAVITY_CLI_DATA_DIR:''}}),[appDir]);
+    assert.deepEqual(resolveUsageDataDirs(appDir,{env:{},includeCli:false,extraDirs:[cliDir,isolatedDir]}),[appDir,isolatedDir]);
 
     const daySec=Math.floor(new Date().setHours(10, 0, 0, 0)/1000);
-    seedDb(appDir,'app-conv-1',{requestId:'req-app-1',model:'Gemini 4 Carbon (High)',inTok:1000,cacheTok:4000,outTok:200,sec:daySec});
-    seedDb(cliDir,'cli-conv-1',{requestId:'req-cli-1',model:'Gemini 4 Neon (XHigh)',inTok:2000,cacheTok:8000,outTok:500,sec:daySec+60,retryError:'429 transient'});
+    seedDb(appDir,'shared-conv-1',{requestId:'req-app-1',model:'Gemini 4 Carbon (High)',inTok:1000,cacheTok:4000,outTok:200,sec:daySec});
+    seedDb(cliDir,'shared-conv-1',{requestId:'req-cli-1',model:'Gemini 4 Neon (XHigh)',inTok:2000,cacheTok:8000,outTok:500,sec:daySec+60,retryError:'429 transient'});
 
     const merged=usageDashboard(appDir,{force:true,env:{}});
     assert.equal(merged.totalRequests,2);
     assert.deepEqual(merged.requests.map(r=>r.id),['req-cli-1','req-app-1']);
-    assert.equal(merged.requests[0].conversationId,'cli-conv-1');
-    assert.equal(merged.requests[1].conversationId,'app-conv-1');
+    assert.deepEqual(merged.requests.map(r=>r.conversationId),['shared-conv-1','shared-conv-1']);
+    assert.deepEqual(merged.requests.map(r=>r.source),['cli','app']);
     assert.equal(merged.days.length,1);
     assert.equal(merged.days[0].requests,2);
     assert.equal(merged.days[0].tokens,1000+4000+200+2000+8000+500);
     assert.equal(merged.totalErrors,1);
     assert.equal(merged.errors[0].error,'429 transient');
+    assert.equal(merged.errors[0].source,'cli');
+
+    const cliPluginDir = join(cliDir, 'plugin_data', 'agy-powertools');
+    const cliCachePath = join(cliPluginDir, 'db-events-cache.json');
+    const legacyCache = JSON.parse(readFileSync(cliCachePath, 'utf8'));
+    delete legacyCache.files['shared-conv-1.db'].events[0].source;
+    writeFileSync(cliCachePath, JSON.stringify(legacyCache));
+    assert.equal(usageDashboard(isolatedDir, { env: {} }).totalRequests, 0);
+    assert.deepEqual(usageDashboard(appDir, { env: {} }).requests, merged.requests);
+    assert.equal(JSON.parse(readFileSync(cliCachePath, 'utf8')).files['shared-conv-1.db'].events[0].source, 'cli');
+
+    // Identical directory lists with different classifications must rebuild the dashboard.
+    const extra = usageDashboard(appDir, { env: {}, cliDataDir: '', extraDirs: [cliDir] });
+    assert.deepEqual(extra.requests.map(r => r.source), ['app', 'app']);
+    const explicitCli = usageDashboard(appDir, { cliDataDir: cliDir, env: { ANTIGRAVITY_CLI_DATA_DIR: '' }, extraDirs: [cliDir] });
+    assert.deepEqual(explicitCli.requests.map(r => r.source), ['cli', 'app']);
 
     // Incremental addition of a second CLI conversation with duplicate + new request IDs
     seedDb(cliDir,'cli-conv-2',{requestId:'req-cli-2',model:'Gemini 4 Argon (High)',inTok:500,cacheTok:0,outTok:100,sec:daySec+120,error:'stream aborted'});
@@ -225,27 +242,34 @@ test('usageDashboard merges Desktop and Antigravity CLI SQLite conversations, up
     const updated=usageDashboard(appDir,{force:true,env:{}});
     assert.equal(updated.totalRequests,3);
     assert.deepEqual(updated.requests.map(r=>r.id),['req-cli-2','req-cli-1','req-app-1']);
+    assert.deepEqual(updated.requests.map(r=>r.source),['cli','cli','app']);
     assert.equal(updated.totalErrors,2);
 
-    rmSync(join(cliDir, 'conversations', 'cli-conv-1.db'));
+    rmSync(join(cliDir, 'conversations', 'shared-conv-1.db'));
     rmSync(join(cliDir, 'conversations', 'cli-conv-2.db'));
-    assert.equal(usageDashboard(isolatedDir, { env: {} }).totalRequests, 0);
-    assert.equal(usageDashboard(appDir, { includeCli: false }).totalRequests, 1);
+    const cliArchivePath = join(cliPluginDir, 'usage-history-cache.json');
+    const legacyArchive = JSON.parse(readFileSync(cliArchivePath, 'utf8'));
+    for (const row of legacyArchive) delete row.source;
+    writeFileSync(cliArchivePath, JSON.stringify(legacyArchive));
+    const disabled = usageDashboard(appDir, { includeCli: false, env: {} });
+    assert.deepEqual(disabled.requests.map(r => [r.id, r.source]), [['req-app-1', 'app']]);
+    assert.equal(disabled.totalErrors, 0);
     const restored = usageDashboard(appDir, { force: true, env: {} });
     assert.deepEqual(restored.requests, updated.requests);
     assert.deepEqual(restored.errors, updated.errors);
-    seedDb(cliDir, 'cli-conv-1', { requestId:'replacement', model:'Gemini', inTok:1, cacheTok:0, outTok:1, sec:daySec });
-    const replacementFile = join(cliDir, 'conversations', 'cli-conv-1.db');
+    assert.ok(JSON.parse(readFileSync(cliArchivePath, 'utf8')).every(row => row.source === 'cli'));
+    seedDb(cliDir, 'shared-conv-1', { requestId:'replacement', model:'Gemini', inTok:1, cacheTok:0, outTok:1, sec:daySec });
+    const replacementFile = join(cliDir, 'conversations', 'shared-conv-1.db');
     utimesSync(replacementFile, daySec, daySec);
     usageDashboard(appDir, { force:true, env:{} });
-    seedDb(cliDir, 'cli-conv-1', { requestId:'replacement', model:'Gemini', inTok:2, cacheTok:0, outTok:1, sec:daySec });
+    seedDb(cliDir, 'shared-conv-1', { requestId:'replacement', model:'Gemini', inTok:2, cacheTok:0, outTok:1, sec:daySec });
     utimesSync(replacementFile, daySec, daySec);
     const replaced = usageDashboard(appDir, { force:true, env:{} });
     assert.equal(replaced.requests.find(r => r.id === 'replacement').inputTokens, 2);
     assert.equal(replaced.totalRequests, 3);
     assert.equal(replaced.requests.some(r => r.id === 'req-cli-1'), false);
     assert.equal(replaced.totalErrors, 1);
-    rmSync(join(cliDir, 'conversations', 'cli-conv-1.db'));
+    rmSync(replacementFile);
     assert.deepEqual(usageDashboard(appDir, { force:true, env:{} }).requests, replaced.requests);
   }finally{rmSync(root,{recursive:true,force:true});}
 });
@@ -370,7 +394,7 @@ test('usage archive expires old rows and retains the newest 20000 records per pr
     const saved = JSON.parse(readFileSync(path));
     assert.equal(saved.length, 20000);
     writeFileSync(path, JSON.stringify([records[0], records.at(-1)]));
-    assert.deepEqual(usageDashboard(profile, { includeCli: false, force: true }).requests, [records[0]]);
+    assert.deepEqual(usageDashboard(profile, { includeCli: false, force: true }).requests, [{ ...records[0], source: 'app' }]);
   } finally { rmSync(profile, { recursive: true, force: true }); }
 });
 
@@ -438,7 +462,10 @@ test('usage archive normalizes stale buffered-tail rows in place without wiping 
   } finally { rmSync(profile, { recursive: true, force: true }); }
 });
 
-function writeSyntheticConversationDb(baseDir, convId, { requestId, model = 'Gemini 4 Carbon (High)', inTok, cacheTok = 0, outTok = 10, sec }) {
+function writeSyntheticConversationDb(baseDir, convId, {
+  requestId, model = 'Gemini 4 Carbon (High)', inTok, cacheTok = 0, outTok = 10, sec,
+  responseModel, thinkingTokens, responseTokens, retryErrors = []
+}) {
   const varint = value => {
     const bytes = [];
     let n = BigInt(value);
@@ -463,9 +490,13 @@ function writeSyntheticConversationDb(baseDir, convId, { requestId, model = 'Gem
   try {
     db.exec('CREATE TABLE IF NOT EXISTS gen_metadata(idx INTEGER PRIMARY KEY, data BLOB); CREATE TABLE IF NOT EXISTS steps(idx INTEGER PRIMARY KEY, step_type INTEGER, metadata BLOB);');
     const chat = concat(
-      bytesField(4, concat(integer(2, inTok), integer(3, outTok), integer(5, cacheTok))),
+      bytesField(4, concat(integer(2, inTok), integer(3, outTok), integer(5, cacheTok),
+        ...(thinkingTokens == null ? [] : [integer(9, thinkingTokens)]),
+        ...(responseTokens == null ? [] : [integer(10, responseTokens)]))),
       bytesField(11, integer(1, 1)),
       bytesField(12, integer(1, 2)),
+      ...retryErrors.map(error => bytesField(17, bytesField(3, error))),
+      ...(responseModel ? [bytesField(19, responseModel)] : []),
       bytesField(20, concat(bytesField(1, 'request_id'), bytesField(2, requestId))),
       bytesField(21, model)
     );
@@ -602,6 +633,7 @@ test('usageDashboard hydrates from valid db-events-cache across cold key switche
     const hydrated = usageDashboard(profileA, { includeCli: false, maxAgeMs: 0 });
     assert.equal(hydrated.requests.length, 1);
     assert.equal(hydrated.requests[0].id, 'from-disk-cache');
+    assert.equal(hydrated.requests[0].source, 'app');
 
     // Corrupt JSON must fall back cleanly to reading SQLite
     usageDashboard(profileB, { includeCli: false });
@@ -803,10 +835,11 @@ test('native-host manual dashboard refresh picks up recent databases and shared 
     assert.equal(refreshClick.requests[0].inputTokens, 200_000);
     assert.ok(refreshClick.devices.some(device => device.deviceId === 'test-peer'));
 
-    const obsReply = await rpc('quota.observe', {
+    const quotaPayload = {
       groups: [{ displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.99, resetTimeMs }] }],
       accountKey: 'user@example.com'
-    });
+    };
+    const obsReply = await rpc('quota.observe', quotaPayload);
     assert.equal(obsReply.skipped, undefined);
     assert.equal(obsReply.estimates[0].observedRequests, 1);
     const savedSamples = JSON.parse(readFileSync(join(dataDir, 'quota-samples.json'), 'utf8'));
@@ -817,6 +850,24 @@ test('native-host manual dashboard refresh picks up recent databases and shared 
     utimesSync(db2, sec + 60, sec + 60);
     const afterNewFile = await rpc('dashboard', { force: true });
     assert.equal(afterNewFile.totalRequests, 2);
+
+    writeSyntheticConversationDb(join(root, 'antigravity-cli'), 'conv-cli', { requestId: 'host-cli-1', inTok: 4000, sec: sec + 120 });
+    assert.equal((await rpc('dashboard', { force: true })).requests.find(r => r.id === 'host-cli-1').source, 'cli');
+    assert.equal((await rpc('quota.observe', quotaPayload)).estimates[0].observedRequests, 3);
+
+    assert.equal((await rpc('settings.set', { settings: { includeCliUsage: false } })).includeCliUsage, false);
+    const desktopOnly = await rpc('dashboard');
+    assert.deepEqual(desktopOnly.requests.map(r => r.source), ['app', 'app']);
+    const desktopEstimate = (await rpc('quota.observe', quotaPayload)).estimates[0];
+    assert.equal(desktopEstimate.observedRequests, 2);
+    assert.equal(desktopEstimate.estimateTokens, null);
+    const desktopSample = JSON.parse(readFileSync(join(dataDir, 'quota-samples.json'), 'utf8'))[0];
+    assert.equal(desktopSample.includeCli, false);
+    assert.deepEqual(desktopSample.checkpoints.map(cp => cp.observedRequests), [2]);
+
+    await rpc('settings.reset');
+    assert.equal((await rpc('dashboard')).requests.filter(r => r.source === 'cli').length, 1);
+    assert.equal((await rpc('quota.observe', quotaPayload)).estimates[0].observedRequests, 3);
   } finally {
     await stop?.();
     globalThis.fetch = fetchBefore;
@@ -1240,4 +1291,310 @@ test('workspace metadata extraction handles file/vscode-remote URIs, Windows pat
     rmSync(profile, { recursive: true, force: true });
     rmSync(otherProfile, { recursive: true, force: true });
   }
+});
+
+test('usageDashboard drains chunked DB and archive writes and preserves newer snapshots', async t => {
+  const profile = mkdtempSync(join(tmpdir(), 'agy-async-harden-'));
+  const otherProfile = mkdtempSync(join(tmpdir(), 'agy-async-harden-other-'));
+  const pluginDataDir = join(profile, 'plugin_data', 'agy-powertools');
+  const readDbCache = () => JSON.parse(readFileSync(join(pluginDataDir, 'db-events-cache.json'), 'utf8'));
+  const readArchive = () => JSON.parse(readFileSync(join(pluginDataDir, 'usage-history-cache.json'), 'utf8'));
+  const options = { includeCli: false, maxAgeMs: 0 };
+  const scan = opts => usageDashboard(profile, { ...options, ...opts });
+  let now = Date.now();
+  const baseSec = Math.floor(now / 1000) - 3600;
+  t.mock.method(Date, 'now', () => now);
+  function addBatch(start, count = 10) {
+    for (let i = start; i < start + count; i++) {
+      const sec = baseSec + 10 + i;
+      const path = writeSyntheticConversationDb(profile, `conv-batch-${i}`, { requestId: `req-batch-${i}`, inTok: 200 + i, sec });
+      utimesSync(path, sec, sec);
+    }
+  }
+  try {
+    const seedDb = writeSyntheticConversationDb(profile, 'conv-seed', { requestId: 'req-seed', inTok: 100, sec: baseSec });
+    utimesSync(seedDb, baseSec, baseSec);
+    assert.equal(scan().totalRequests, 1);
+
+    // Switching profiles invalidates a write scheduled in the current turn.
+    addBatch(0);
+    assert.equal(scan().totalRequests, 11);
+    usageDashboard(otherProfile, options);
+    await flushPendingAnalyticsWrites({ timeoutMs: 0 });
+    assert.equal(readDbCache().version, 4);
+    assert.deepEqual(Object.keys(readDbCache().files), ['conv-seed.db']);
+
+    addBatch(10, 40);
+    assert.equal(scan().totalRequests, 51);
+    assert.equal(Object.keys(readDbCache().files).length, 1);
+    await flushPendingAnalyticsWrites({ timeoutMs: 0 });
+    assert.equal(Object.keys(readDbCache().files).length, 51);
+    assert.equal(readDbCache().files['conv-batch-49.db'].events[0].id, 'req-batch-49');
+
+    // Schedule A, publish B synchronously, and queue C before A has finished.
+    now += 301_000;
+    addBatch(50);
+    scan();
+    assert.equal(Object.keys(readDbCache().files).length, 51);
+    assert.equal(readArchive().some(event => event.id === 'req-batch-59'), false);
+    writeSyntheticConversationDb(profile, 'conv-seed', { requestId: 'req-seed-forced', inTok: 999, sec: baseSec });
+    utimesSync(seedDb, baseSec, baseSec);
+    scan({ force: true });
+    assert.equal(readDbCache().files['conv-seed.db'].events[0].id, 'req-seed-forced');
+    assert.equal(readArchive().some(event => event.id === 'req-seed-forced'), true);
+    now += 301_000;
+    addBatch(60);
+    assert.equal(scan().totalRequests, 71);
+    assert.equal(Object.keys(readDbCache().files).length, 61);
+    assert.equal(readArchive().some(event => event.id === 'req-batch-69'), false);
+    await flushPendingAnalyticsWrites({ timeoutMs: 0 });
+    const afterForceRace = readDbCache();
+    assert.equal(Object.keys(afterForceRace.files).length, 71);
+    assert.equal(afterForceRace.files['conv-seed.db'].events[0].inputTokens, 999);
+    assert.equal(afterForceRace.files['conv-batch-69.db'].events[0].id, 'req-batch-69');
+    assert.equal(readArchive().some(event => event.id === 'req-batch-69'), true);
+
+    // A later change below the batch threshold remains dirty when an older snapshot commits.
+    addBatch(70);
+    scan();
+    addBatch(80, 1);
+    scan();
+    await flushPendingAnalyticsWrites({ timeoutMs: 0 });
+    assert.equal(readDbCache().files['conv-batch-80.db'], undefined);
+    now += 301_000;
+    scan();
+    await flushPendingAnalyticsWrites({ timeoutMs: 0 });
+    assert.equal(readDbCache().files['conv-batch-80.db'].events[0].id, 'req-batch-80');
+    assert.deepEqual(readdirSync(pluginDataDir).filter(name => name.endsWith('.tmp')), []);
+
+    // Preserve a DB deleted before its events reached the history cache.
+    addBatch(81, 1);
+    scan();
+    rmSync(join(profile, 'conversations', 'conv-batch-81.db'));
+    assert.equal(scan().requests.some(r => r.id === 'req-batch-81'), true);
+    usageDashboard(otherProfile, options);
+    assert.equal(scan().requests.some(r => r.id === 'req-batch-81'), true);
+
+    const mainSrc = readFileSync(new URL('../sidecars/inspector/main.mjs', import.meta.url), 'utf8');
+    assert.match(mainSrc, /destroyProxyPools\(\);\s*await flushPendingAnalyticsWrites\(\{ timeoutMs: 2000 \}\)/);
+    assert.match(mainSrc, /serveRuntime\([\s\S]*stop:\s*stopWithFlush/);
+  } finally {
+    await flushPendingAnalyticsWrites({ timeoutMs: 0 });
+    rmSync(profile, { recursive: true, force: true });
+    rmSync(otherProfile, { recursive: true, force: true });
+  }
+});
+
+
+test('empty WAL touch and removal preserve SQLite caches and legacy disk stamps', t => {
+  const profile = mkdtempSync(join(tmpdir(), 'agy-empty-wal-'));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const id = 'cold-wal';
+  const sec = Math.floor(Date.now() / 1000) - 3 * 86400;
+  const path = writeSyntheticConversationDb(profile, id, { requestId: 'sqlite', inTok: 120, sec });
+  const walPath = `${path}-wal`;
+  utimesSync(path, sec, sec);
+  const stat = statSync(path);
+  const cacheDir = join(profile, 'plugin_data', 'agy-powertools');
+  mkdirSync(cacheDir, { recursive: true });
+  writeFileSync(join(cacheDir, 'db-events-cache.json'), JSON.stringify({ version: 4, files: {
+    [`${id}.db`]: { stamp: `${stat.mtimeMs}:${stat.size}|${sec * 1000}:0`, events: [{
+      id: 'legacy', conversationId: id, timestampMs: sec * 1000, source: 'app', retryErrors: []
+    }] }
+  } }));
+  const initial = readDatabase(profile, id);
+  const stamp = conversationStateFilesStamp(id, profile);
+  const dash = () => usageDashboard(profile, { includeCli: false, refreshActive: true });
+  assert.equal(dash().requests[0]?.id, 'legacy');
+  writeFileSync(walPath, '');
+  utimesSync(walPath, sec + 20, sec + 20);
+  assert.equal(readDatabase(profile, id), initial);
+  assert.equal(conversationStateFilesStamp(id, profile), stamp);
+  assert.equal(dash().requests[0]?.id, 'legacy');
+  rmSync(walPath);
+  assert.equal(dash().requests[0]?.id, 'legacy');
+
+  const writer = new DatabaseSync(path);
+  try {
+    writer.exec('PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;');
+    const newerPath = writeSyntheticConversationDb(join(profile, 'second'), id, { requestId: 'from-wal', inTok: 222, sec });
+    const newer = new DatabaseSync(newerPath, { readOnly: true });
+    try {
+      const { data } = newer.prepare('SELECT data FROM gen_metadata WHERE idx=0').get();
+      writer.prepare('UPDATE gen_metadata SET data=? WHERE idx=0').run(data);
+    } finally { newer.close(); }
+    assert.ok(statSync(walPath).size > 0);
+    assert.notEqual(conversationStateFilesStamp(id, profile), stamp);
+    assert.equal(dash().requests[0]?.id, 'from-wal');
+    writer.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+    assert.equal(statSync(walPath).size, 0);
+    assert.equal(conversationStateFilesStamp(id, profile).split('|')[2], '0:0');
+    assert.equal(dash().requests[0]?.id, 'from-wal');
+    assert.equal(dash().requests[0]?.source, 'app');
+  } finally { writer.close(); }
+});
+
+test('unknown WAL stats bypass cached events and omit that database from disk writes', t => {
+  const profile = mkdtempSync(join(tmpdir(), 'agy-unknown-wal-'));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const id = 'busy-wal';
+  const sec = Math.floor(Date.now() / 1000) - 60;
+  const path = writeSyntheticConversationDb(profile, id, { requestId: 'fresh', inTok: 120, sec });
+  writeSyntheticConversationDb(profile, 'other', { requestId: 'other', inTok: 120, sec });
+  const cacheDir = join(profile, 'plugin_data', 'agy-powertools');
+  const cachePath = join(cacheDir, 'db-events-cache.json');
+  mkdirSync(cacheDir, { recursive: true });
+  const stat = statSync(path);
+  writeFileSync(cachePath, JSON.stringify({ version: 4, files: {
+    [`${id}.db`]: { stamp: `${stat.mtimeMs}:${stat.size}|`, events: [{
+      id: 'sentinel', conversationId: id, timestampMs: sec * 1000, source: 'app', retryErrors: []
+    }] }
+  } }));
+  assert.equal(usageDashboard(profile, { includeCli: false }).requests.find(r => r.conversationId === id)?.id, 'sentinel');
+  const initial = readDatabase(profile, id);
+  const statSyncOriginal = fs.statSync;
+  let code = 'EACCES';
+  const mock = t.mock.method(fs, 'statSync', (file, ...args) => {
+    if (file === `${path}-wal`) throw Object.assign(new Error(code), { code });
+    return statSyncOriginal(file, ...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    const previousStamp = conversationStateFilesStamp(id, profile);
+    assert.notEqual(readDatabase(profile, id), initial);
+    const dashboard = usageDashboard(profile, { includeCli: false, maxAgeMs: 0 });
+    assert.equal(dashboard.requests.find(r => r.conversationId === id)?.id, 'fresh');
+    code = 'EIO';
+    assert.notEqual(conversationStateFilesStamp(id, profile), previousStamp);
+    assert.equal(usageDashboard(profile, { includeCli: false, force: true }).requests.find(r => r.conversationId === id)?.source, 'app');
+    const { files } = JSON.parse(readFileSync(cachePath, 'utf8'));
+    assert.ok(files['other.db']);
+    assert.equal(files[`${id}.db`], undefined);
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+for (const [field, corrected] of [
+  ['responseModel', 'carbon-b'],
+  ['thinkingTokens', 20],
+  ['responseTokens', 70],
+  ['retryErrors', ['timeout', '503']]
+]) {
+  test(`refreshActive keeps a correction to ${field} with unchanged request totals`, t => {
+    const profile = mkdtempSync(join(tmpdir(), 'agy-refresh-correction-'));
+    t.after(() => rmSync(profile, { recursive: true, force: true }));
+    const sec = Math.floor(Date.now() / 1000) - 60;
+    const seed = {
+      requestId: 'request', inTok: 300, outTok: 100, sec,
+      responseModel: 'carbon-a', thinkingTokens: 10, responseTokens: 60, retryErrors: ['timeout', '429']
+    };
+    const write = row => utimesSync(writeSyntheticConversationDb(profile, 'active', row), sec, sec);
+    const scan = refreshActive => usageDashboard(profile, { includeCli: false, maxAgeMs: 0, refreshActive, scanProcesses: false });
+    write(seed);
+    assert.deepEqual(scan(false).requests[0][field], seed[field]);
+    write({ ...seed, [field]: corrected });
+    const fresh = scan(true);
+    assert.deepEqual(fresh.requests[0][field], corrected);
+    if (field === 'retryErrors') assert.deepEqual(fresh.errors.map(row => row.error), corrected);
+    assert.equal(scan(false).requests[0], fresh.requests[0]);
+    assert.equal(scan(true).requests[0], fresh.requests[0]);
+  });
+}
+
+test('refreshActive fills missing routing metadata from a previously cached database', async t => {
+  const profile = mkdtempSync(join(tmpdir(), 'agy-refresh-legacy-'));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const sec = Math.floor(now / 1000) - 60;
+  const options = { includeCli: false, maxAgeMs: 0, scanProcesses: false };
+  writeSyntheticConversationDb(profile, 'active', { requestId: 'request', inTok: 300, sec, responseModel: 'carbon-b' });
+  usageDashboard(profile, options);
+  const path = join(profile, 'plugin_data', 'agy-powertools', 'db-events-cache.json');
+  const cached = JSON.parse(readFileSync(path, 'utf8'));
+  delete cached.files['active.db'].events[0].responseModel;
+  writeFileSync(path, JSON.stringify(cached));
+  usageDashboard(join(profile, 'other'), options);
+  assert.equal(usageDashboard(profile, options).requests[0].responseModel, undefined);
+  now += 301_000;
+  const refreshed = usageDashboard(profile, { ...options, refreshActive: true });
+  await flushPendingAnalyticsWrites({ timeoutMs: 0 });
+  assert.equal(refreshed.requests[0].responseModel, 'carbon-b');
+  assert.equal(JSON.parse(readFileSync(path, 'utf8')).files['active.db'].events[0].responseModel, 'carbon-b');
+});
+
+test('refreshActive skips redundant db-events-cache dirty flushes and reuses cached event arrays when active conversation events are unchanged', async t => {
+  const profile = mkdtempSync(join(tmpdir(), 'agy-refresh-unchanged-'));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const id = 'active-unchanged';
+  const sec = Math.floor(Date.now() / 1000);
+  writeSyntheticConversationDb(profile, id, { requestId: 'req-1', inTok: 500, outTok: 80, sec });
+  const cachePath = join(profile, 'plugin_data', 'agy-powertools', 'db-events-cache.json');
+
+  const initial = usageDashboard(profile, { includeCli: false, force: true });
+  assert.equal(initial.requests.length, 1);
+  const initialCacheMtime = statSync(cachePath).mtimeMs;
+  const cachedReqId = initial.requests[0].id;
+
+  await new Promise(r => setTimeout(r, 25));
+  const refreshed = usageDashboard(profile, { includeCli: false, maxAgeMs: 0, refreshActive: true });
+  await flushPendingAnalyticsWrites();
+  assert.equal(refreshed.requests.length, 1);
+  assert.equal(refreshed.requests[0].id, cachedReqId);
+  assert.equal(statSync(cachePath).mtimeMs, initialCacheMtime);
+});
+
+test('Issue #617: idle polling across multiple 5-minute intervals and unchanged WAL ticks skip rewriting usage-history-cache.json and db-events-cache.json', async t => {
+  const profile = mkdtempSync(join(tmpdir(), 'agy-idle-write-amp-'));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const id = 'idle-conv';
+  const sec = Math.floor(now / 1000) - 120;
+  writeSyntheticConversationDb(profile, id, { requestId: 'req-idle-1', inTok: 400, outTok: 60, sec });
+
+  const pluginDataDir = join(profile, 'plugin_data', 'agy-powertools');
+  const archivePath = join(pluginDataDir, 'usage-history-cache.json');
+  const dbCachePath = join(pluginDataDir, 'db-events-cache.json');
+  const walPath = join(profile, 'conversations', `${id}.db-wal`);
+  const options = { includeCli: false, maxAgeMs: 0, scanProcesses: false };
+
+  // Cold scan builds initial caches.
+  assert.equal(usageDashboard(profile, options).requests.length, 1);
+  await flushPendingAnalyticsWrites({ timeoutMs: 0 });
+  const initialArchiveMtime = statSync(archivePath).mtimeMs;
+  const initialDbCacheMtime = statSync(dbCachePath).mtimeMs;
+
+  // Advance across three 5-minute intervals while idle (including WAL stamp ticks with unchanged events).
+  for (let i = 1; i <= 3; i++) {
+    await new Promise(r => setTimeout(r, 20));
+    now += 310_000;
+    writeFileSync(walPath, Buffer.alloc(32 + i, i));
+    const idleRes = usageDashboard(profile, { ...options, refreshActive: true });
+    await flushPendingAnalyticsWrites({ timeoutMs: 0 });
+    assert.equal(idleRes.requests.length, 1);
+    assert.equal(statSync(archivePath).mtimeMs, initialArchiveMtime, `usage-history-cache.json must not rewrite on idle cycle ${i}`);
+    assert.equal(statSync(dbCachePath).mtimeMs, initialDbCacheMtime, `db-events-cache.json must not rewrite on unchanged WAL cycle ${i}`);
+  }
+
+  // Once a real new event arrives and 5 minutes pass, both caches flush once and then go idle again.
+  await new Promise(r => setTimeout(r, 20));
+  writeSyntheticConversationDb(profile, id, { requestId: 'req-idle-2', inTok: 900, outTok: 120, sec: Math.floor(now / 1000) });
+  now += 310_000;
+  const updated = usageDashboard(profile, { ...options, refreshActive: true });
+  await flushPendingAnalyticsWrites({ timeoutMs: 0 });
+  assert.equal(updated.requests[0].id, 'req-idle-2');
+  const updatedArchiveMtime = statSync(archivePath).mtimeMs;
+  const updatedDbCacheMtime = statSync(dbCachePath).mtimeMs;
+  assert.notEqual(updatedArchiveMtime, initialArchiveMtime);
+  assert.notEqual(updatedDbCacheMtime, initialDbCacheMtime);
+
+  await new Promise(r => setTimeout(r, 20));
+  now += 310_000;
+  usageDashboard(profile, { ...options, refreshActive: true });
+  await flushPendingAnalyticsWrites({ timeoutMs: 0 });
+  assert.equal(statSync(archivePath).mtimeMs, updatedArchiveMtime);
+  assert.equal(statSync(dbCachePath).mtimeMs, updatedDbCacheMtime);
 });

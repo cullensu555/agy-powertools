@@ -52,7 +52,7 @@ test('native-client 在编辑入口与提交处都做拦截', () => {
 
 // 隔离上下文里验证 adapter 暴露 editSupport 且按上游开关返回结果。
 test('adapter.editSupport 依据原生开关返回允许或拒绝', () => {
-  const make = flag => {
+  const make = (flag, { webHost = false } = {}) => {
     const service = { forkConversation() {}, stepHandler: { revertToIndex() {} } };
     const flagProvider = { get: () => ({ conversationOnlyRevertEnabled: flag }) };
     const element = {
@@ -60,12 +60,17 @@ test('adapter.editSupport 依据原生开关返回允许或拒绝', () => {
     };
     // provider 链需要能拿到带 get 的开关对象。
     element.__reactFiber$fixture.return = { tag: 10, type: {}, memoizedProps: { value: flagProvider }, return: null };
-    const context = vm.createContext({ document: { querySelector: () => element } });
+    const sandbox = { document: { querySelector: () => element } };
+    if (webHost) sandbox.__agyWebHostTransport = { endpoint: '/agy-web-host' };
+    const context = vm.createContext(sandbox);
     vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
     return context.__agyNativeAdapter.editSupport(element);
   };
   assert.deepEqual(JSON.parse(JSON.stringify(make(true))), { allowed: true, reason: 'native' });
   assert.deepEqual(JSON.parse(JSON.stringify(make(false))), { allowed: false, reason: 'files-revert-only' });
   // 字段存在但不是布尔（undefined）属于"读不到"，不能被当成明确关闭或明确开启。
-  assert.deepEqual(JSON.parse(JSON.stringify(make(undefined))), { allowed: false, reason: 'unknown' });
+  // 网页宿主没有文件快照兜底，读不到必须拦；桌面端有原生快照，维持放行。
+  assert.deepEqual(JSON.parse(JSON.stringify(make(undefined, { webHost: true }))), { allowed: false, reason: 'unknown' });
+  assert.deepEqual(JSON.parse(JSON.stringify(make(undefined))), { allowed: true, reason: 'unknown' });
+  assert.deepEqual(JSON.parse(JSON.stringify(make(true, { webHost: true }))), { allowed: true, reason: 'native' });
 });

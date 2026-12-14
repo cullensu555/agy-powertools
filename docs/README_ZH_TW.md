@@ -1,22 +1,23 @@
 <div align="center">
   <img src="../assets/logo.svg" width="72" height="72" alt="Agy Powertools Logo" />
   <h1>Agy Powertools</h1>
-  <p><strong>Antigravity 2.0 原生增強外掛</strong></p>
-  <p>繁體中文介面、上下文與用量統計、緊湊排版、會話分支與編輯、多帳號切換、免 TUN 代理、SSH 與 WSL2 支援</p>
+  <p><strong>Antigravity 2.0 本機增強外掛</strong></p>
+  <p>13 種介面語言、上下文與用量統計、多帳號切換、額度估算、免 TUN 代理、多裝置同步、SSH 與 WSL2 支援、第三方模型子代理</p>
   <!-- plugin-badges:start -->
   <p>
     <a href="https://github.com/WhiteBr1ck/agy-powertools/releases"><img src="https://img.shields.io/github/v/release/WhiteBr1ck/agy-powertools?label=Release&color=2563eb" height="20" alt="Release" /></a>
     <a href="https://github.com/WhiteBr1ck/agy-powertools/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/WhiteBr1ck/agy-powertools/ci.yml?label=CI" height="20" alt="CI" /></a>
     <a href="../LICENSE"><img src="https://img.shields.io/github/license/WhiteBr1ck/agy-powertools?label=License&color=16a34a" height="20" alt="MIT License" /></a>
-    <img src="https://img.shields.io/badge/Antigravity-2.35.0-0f172a" height="20" alt="Antigravity 2.35.0" />
+    <img src="https://img.shields.io/badge/Antigravity-2.33--2.40%2B-0f172a" height="20" alt="Antigravity 2.33-2.40+" />
     <img src="https://img.shields.io/badge/Node.js-%3E%3D22.13-339933" height="20" alt="Node.js >= 22.13" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20WSL2-475569" height="20" alt="Platform" />
   </p>
   <!-- plugin-badges:end -->
-  <p><a href="../README.md">简体中文</a> | <strong>繁體中文</strong> | <a href="../README_EN.md">English</a> | <a href="README_FR.md">Français</a> | <a href="README_JA.md">日本語</a> | <a href="README_KO.md">한국어</a> | <a href="README_DE.md">Deutsch</a> | <a href="README_ES.md">Español</a> | <a href="README_RU.md">Русский</a> | <a href="README_VI.md">Tiếng Việt</a> | <a href="README_PT_BR.md">Português (BR)</a> | <a href="README_TR.md">Türkçe</a></p>
+  <p><a href="../README.md">简体中文</a> | <strong>繁體中文</strong> | <a href="../README_EN.md">English</a> | <a href="README_FR.md">Français</a> | <a href="README_JA.md">日本語</a> | <a href="README_KO.md">한국어</a> | <a href="README_DE.md">Deutsch</a> | <a href="README_ES.md">Español</a> | <a href="README_RU.md">Русский</a> | <a href="README_VI.md">Tiếng Việt</a> | <a href="README_PT_BR.md">Português (BR)</a> | <a href="README_TR.md">Türkçe</a> | <a href="README_TH.md">ไทย</a></p>
   <p>
     <a href="#介面預覽">介面預覽</a> |
     <a href="#主要功能">主要功能</a> |
+    <a href="#穩定版與測試版">穩定版與測試版</a> |
     <a href="#安裝與解除安裝">安裝與解除安裝</a> |
     <a href="#設定說明">設定說明</a> |
     <a href="#更新日誌">更新日誌</a>
@@ -27,7 +28,7 @@
   <img src="./images/hero-workspace.png" alt="Agy Powertools 使用介面" width="100%" />
 </p>
 
-> 透過本機除錯介面掛載於 Antigravity 2.0 內部，以唯讀方式解析本機 SQLite 與 JSONL 會話檔案，不修改用戶端安裝檔案，也不開啟外部網頁。
+> 透過本機除錯介面掛載於 Antigravity 2.0 內部，唯讀解析本機會話資料庫與日誌檔案，不修改用戶端安裝檔案，也不開啟外部網頁。
 
 ---
 
@@ -35,17 +36,17 @@
 
 <table>
   <tr>
-    <th width="50%">上下文視窗與生成速度</th>
-    <th width="50%">右側任務進度與目前額度</th>
+    <th width="50%">輸入框指標、雙環額度與 Git 列</th>
+    <th width="50%">右側任務進度、目前額度與子智能體</th>
   </tr>
   <tr>
     <td>
-      <img src="./images/card-composer.png" alt="上下文視窗與生成速度" width="100%" />
-      <p>在輸入框旁檢視上下文佔用、快取複用與即時生成速度；外框可選顯示目前模型的剩餘額度。</p>
+      <img src="./images/card-composer.png" alt="輸入框上下文、會話統計、雙環額度浮動視窗與 Git 分支列" width="100%" />
+      <p>在輸入框旁檢視上下文分類拆解、近期速度與快取命中雙曲線、5 小時與週限額狀態（含 7 天勻速參考刻度，Beta），頂部可選顯示目前專案與 Git 分支列（Beta）。</p>
     </td>
     <td>
-      <img src="./images/card-overview-panel.png" alt="右側任務進度與目前額度" width="100%" />
-      <p>在右側概覽檢視目前執行階段、每步耗時與各模型組剩餘額度，點擊標題即可折疊收合。</p>
+      <img src="./images/card-overview-panel.png" alt="右側任務進度、目前額度與子智能體" width="100%" />
+      <p>在右側概覽中即時展示步驟進度條、完成清單、工具呼叫統計、目前帳號額度以及關聯子智能體清單，支援窄視窗固定。</p>
     </td>
   </tr>
   <tr>
@@ -55,39 +56,53 @@
   <tr>
     <td>
       <img src="./images/card-dashboard-light.png" alt="用量概覽淺色主題" width="100%" />
-      <p>預設依本輪週限額週期統計請求次數、Token、快取命中率、參考費用、53 週熱力圖與模型健康狀態。</p>
+      <p>預設依本輪週限額週期彙總請求次數、Token、快取命中率、參考費用、活動熱力圖與模型健康狀態，支援依來源與帳號篩選。</p>
     </td>
     <td>
       <img src="./images/card-dashboard-dark.png" alt="用量概覽深色主題" width="100%" />
-      <p>隨用戶端自動切換淺色與深色主題，比較各模型的 Token 與費用佔比、快取命中率與平均速度。</p>
+      <p>跟隨用戶端自動切換淺色與深色主題，檢視各模型的 Token 佔比、費用佔比、快取命中率與首字回應耗時。</p>
     </td>
   </tr>
   <tr>
-    <th>請求記錄與快取異常</th>
-    <th>多帳號切換與額度（預設關閉）</th>
+    <th>請求記錄與來源篩選</th>
+    <th>多帳號切換、倒數計時與消耗曲線（預設關閉）</th>
   </tr>
   <tr>
     <td>
-      <img src="./images/card-requests.png" alt="請求記錄與快取異常" width="100%" />
-      <p>依帳號、模型、會話與狀態篩選單次請求，標記短間隔內異常掉快取的記錄，排除冷啟動與上下文壓縮誤報。</p>
+      <img src="./images/card-requests.png" alt="請求記錄與來源篩選" width="100%" />
+      <p>依帳號、來源、模型、會話與結果篩選單次請求，標出短間隔掉快取、上下文壓縮與實際回傳模型變化（Beta）。</p>
     </td>
     <td>
-      <img src="./images/card-accounts.png" alt="多帳號切換與額度管理" width="100%" />
-      <p>透過作業系統原生憑證管理員在本機儲存與切換多個 Google 帳號，集中檢視 5 小時與週限額。</p>
+      <img src="./images/card-accounts.png" alt="多帳號切換與額度消耗曲線" width="100%" />
+      <p>透過系統憑證管理員在本機儲存並切換多個 Google 帳號，集中檢視 5 小時與週限額、重置倒數計時與本機消耗曲線（Beta）。</p>
     </td>
   </tr>
   <tr>
-    <th>多語言與顯示設定</th>
-    <th>免 TUN 獨立代理（預設關閉）</th>
+    <th>分層設定、13 種語言與自訂主題</th>
+    <th>帳號選項、免 TUN 獨立代理與更新設定</th>
   </tr>
   <tr>
     <td>
-      <img src="./images/card-settings.png" alt="多語言與顯示設定" width="100%" />
-      <p>支援九種介面語言切換，包含緊湊排版、使用者訊息底色與額度光環週期等選項。</p>
+      <img src="./images/card-settings.png" alt="分層設定與自訂主題" width="100%" />
+      <p>設定項依 6 個分類整理並支援跨組搜尋，提供 13 種介面語言、本機字體與字重、緊湊排版、使用者氣泡著色與多主題自訂 CSS。</p>
     </td>
     <td>
-      <img src="./images/card-proxy.png" alt="免 TUN 獨立代理設定" width="100%" />
-      <p>單獨為 Antigravity 設定 HTTP 或 SOCKS5 代理伺服器，內建連通性測試、強制 HTTP/1.1 與應用內檢查更新。</p>
+      <img src="./images/card-proxy.png" alt="帳號開關與免 TUN 代理設定" width="100%" />
+      <p>單獨為 Antigravity 設定 HTTP 或 SOCKS5 代理（無需全域 TUN），支援自動偵測本機代理、連通性測試以及 Windows 桌面直啟捷徑。</p>
+    </td>
+  </tr>
+  <tr>
+    <th>進階功能與外部子智能體（Beta，預設關閉）</th>
+    <th>多裝置同步、WebDAV 與更新管道切換</th>
+  </tr>
+  <tr>
+    <td>
+      <img src="./images/card-ai-assist.png" alt="進階功能與多欄模型選擇器" width="100%" />
+      <p>提供思考過程翻譯、標題自動翻譯、輸入框意圖預測、提示詞增強，以及基於官方 MCP 的本機 Codex、Claude Code CLI 與自訂模型子智能體。</p>
+    </td>
+    <td>
+      <img src="./images/card-channels.png" alt="系統同步與更新管道切換" width="100%" />
+      <p>支援透過共用資料夾或 SSH 彙總多裝置統計，測試版新增 WebDAV 非敏感設定同步；在「關於」欄隨時切換穩定版與測試版更新管道。</p>
     </td>
   </tr>
 </table>
@@ -96,15 +111,42 @@
 
 ## 主要功能
 
-- **九種介面語言**：翻譯 Antigravity 常用側邊欄、選單、權限彈窗、模型說明、設定頁與 Swarm 面板，不改動聊天正文與程式碼區塊。
-- **上下文與速度統計**：在輸入框旁檢視上下文視窗佔用（含快取複用、壓縮次數與 Orchestrator 規劃/執行分模型進度）以及生成速度（`tok/s`、首字延遲、模型/工具耗時與本會話參考費用），支援子智能體統計。
-- **本機用量與請求看板**：左側邊欄新增 `Powertools` 頁面，合併統計桌面端與 `agy` CLI 用量，包含用量概覽（熱力圖、模型分布、參考費用）、請求記錄、短間隔快取異常標紅、錯誤一鍵複製、配額估算與官方參考單價更新。
-- **緊湊排版與階段回報**：保留用戶端字體大小，收緊正文行高與段落間距；Agent 連續呼叫工具時先簡要回報進度，整輪完成後自動收合進頂部耗時列。
-- **會話分支與訊息編輯**：可從任意歷史回覆或會話選單建立分支新會話（完整保留歷史，支援含子智能體的會話）；點擊已傳送訊息旁的編輯按鈕即可於原位修改並重新傳送。
-- **多帳號切換（預設關閉）**：透過 Windows 認證管理員、macOS 鑰匙圈或 Linux Secret Service 在本機隔離多個 Google 帳號，不儲存明文權杖；側邊欄底部可直接檢視額度與切換帳號，支援耗盡自動切號。
-- **免 TUN 獨立代理（預設關閉）**：無須開啟系統全域代理，單獨為 Antigravity 注入代理參數與環境變數；內建連通性測試、冷啟動未啟用提醒，以及可選 `GODEBUG=http2client=0` 緩解 `EOF` 斷線。
-- **SSH 遠端與 WSL2 支援**：桌面端連線 `SSH` 遠端視窗時直接讀取遠端會話與用量統計，無須在伺服器安裝外掛；Windows 版 Antigravity 開啟內建 WSL2 模式時，自動處理跨系統 CDP 連線（相容 NAT 與 Mirrored）、多帳號憑證與重啟。
-- **檔案右鍵與其他實用工具**：於訊息中的檔案連結或右側檔案樹按右鍵可引用到輸入框、開啟、在資料夾中顯示、複製檔案或複製路徑（Windows 支援區網 NAS 共享路徑）；右側概覽支援可折疊的任務進度與目前額度，另提供視窗標題未讀數、可選輸入框額度光環與使用者氣泡底色。
+- **13 種介面語言**：支援简体中文、繁體中文、English、Français、日本語、한국어、Deutsch、Español、Русский、Tiếng Việt、Português (BR)、Türkçe 與 ไทย，涵蓋側邊欄、選單、彈窗、設定與 Swarm 面板，不更動聊天正文與程式碼區塊；支援本機 `custom-i18n.json` 自訂詞典熱重載。
+- **上下文、速度與額度指示**：輸入框旁可檢視上下文分類拆解、快取複用比例與壓縮次數，檢視速度儀表、近期吞吐量與快取命中雙曲線及首字耗時，並可選顯示 `5 小時 + 週限額` 同心雙環指示器與外框光環。
+- **本機用量統計與多裝置彙總**：左側邊欄提供 `Powertools` 管理頁（亦可從標題列快捷浮動視窗開啟），彙總桌面端與 `agy` CLI 用量，支援 16 種顯示幣別即時匯率與中文 `萬/億` 單位；可選透過共用資料夾或 SSH 彙總多台裝置的統計資料，不同步聊天正文。
+- **排版、檢索與右側概覽**：支援緊湊排版、使用者訊息氣泡著色、本機字體字重與自訂 CSS；擴充原生搜尋以比對歷史對話正文、程式碼區塊與終端機指令；右側概覽解析任務步驟、顯示進度條、子智能體狀態與目前額度，並在背景會話完成時顯示工作列未讀計數。
+- **會話操作與輸入輔助**：支援從任意歷史回覆分支新會話、原位編輯已傳送訊息、匯出對話為 Markdown、檔案右鍵「開啟方式 >」（支援跳轉行號）、拖曳資料夾建立專案，以及大檔案自動轉為原生檔案引用、長文字貼上轉為 `.txt` 附件（預設關閉）。
+- **多帳號切換與免 TUN 代理（預設關閉）**：基於 Windows 認證管理員、macOS 鑰匙圈或 Linux Secret Service 在本機隔離多個 Google 帳號，支援耗盡自動切號與僅顯示 Gemini 雙槽位檢視；獨立代理支援 HTTP / SOCKS5、自動偵測本機連接埠、連通性檢查與強制 HTTP/1.1。
+- **SSH 遠端與 WSL2 適配**：在桌面端連線 SSH 遠端視窗時直接讀取遠端會話與用量，不需要在伺服器安裝外掛；Windows + WSL2 環境下自動處理跨系統連線、憑證隔離與重啟。
+- **實驗性 AI 與子智能體（預設關閉）**：在設定頁「進階功能」中提供思考過程翻譯（內建免登入免費翻譯或自訂 AI 模型）、新會話標題自動翻譯、輸入框 `Tab` 意圖預測、四協定自訂供應商（OpenAI、OpenAI Responses、Anthropic、Gemini），以及將本機程式碼庫任務委派給本機 Codex 或自訂模型的外部子智能體。
+
+---
+
+## 穩定版與測試版
+
+Powertools 提供 **穩定版（Stable）** 與 **測試版（Beta）** 兩條更新管道，兩者共用同一份本機設定與歷史資料。
+
+| 對比項 | 穩定版（Stable） | 測試版（Beta） |
+| --- | --- | --- |
+| 目前版本線 | `v2.20.x` | `v2.21.0-beta.x` |
+| 預設狀態 | 新安裝預設使用 | 須在設定中手動切換 |
+| 更新節奏 | 較穩健，合併已驗證的修復與用戶端適配 | 較頻繁，優先發布正在打磨的新特性 |
+| 適用情境 | 日常主力使用，看重介面與行為穩定 | 想提前體驗新功能並回報問題 |
+
+### 如何切換管道
+
+1. 開啟 **Powertools -> 設定**，捲動到任意設定頁底部的 **關於** 區域（例如 **系統與維護** 或 **帳號與網路** 頁底部）。
+2. 將 **更新管道** 切換為 **測試版 (Beta)** 或 **穩定版 (Stable)**，然後點擊 **檢查更新** 即可安裝對應版本。
+3. 從測試版切回穩定版時**不會強制降級**，用戶端會保留目前版本，待更高版本號的穩定版發布後自動匯合。切換管道不影響個人設定、已儲存帳號與本機用量記錄。
+
+### v2.20.0 穩定版主要新增功能
+
+以下原 `v2.20.0-beta.x` 測試版功能現已合入 `v2.20.0` 穩定版（後續新特性將在 `v2.21.0-beta.x` 管道優先體驗）：
+
+- **工作區與離線預覽**：輸入框頂部 Git 狀態與分支切換列（檢視目前目錄、搜尋並切換本機分支、識別其他 Worktree 佔用，預設關閉）；離線 Office 文件預覽（`.xlsx` / `.csv` / `.tsv` / `.docx`，預設關閉）；內建瀏覽器本機 HTML 檔案預覽（預設關閉）。
+- **AI 輔助與外部子智能體**：外部子智能體新增本機 **Claude Code CLI** 後端；統一的多欄供應商、模型與思考等級選擇器；輸入框提示詞增強（預設 `Alt+Shift+E`，支援自訂快速鍵原位改寫與還原，預設關閉）；翻譯支援獨立目標語言與自訂側邊欄標題翻譯提示詞。
+- **額度規劃與來源擴充**：週限額 7 天勻速節奏規劃與參考刻度線；帳號額度本機離線快照、備註與點擊彈出消耗曲線；擴充外部用量來源管理（支援單獨開關 `agy` CLI 合併、接入本機 T3 Code Antigravity ACP 記錄、可選計入安全預檢模型消耗）；在會話統計、子智能體卡片與請求記錄中標註實際回傳模型與路由變體狀態。
+- **主題、同步與細節開關**：多主題自訂 CSS 管理器（內建預設、暖紙書卷、莫蘭迪礦物、像素三玩偶 4 套預設，支援獨立 `.css` 與一鍵還原預設）；WebDAV 非敏感設定同步（設定、CSS 主題、自訂詞典與帳號備註，不同步金鑰）；macOS 動畫幀率上限（15 至 60 FPS）；側邊欄標題建立日期前綴、主對話思考塊預設展開、MCP 工具卡片自動收起；設定頁內建社群伴生擴充套件目錄與本機偵測。
 
 ---
 
@@ -114,25 +156,35 @@
   <img src="./images/card-border-beam.webp" alt="工作時輸入框流光預覽" width="100%" />
 </p>
 
-- **工作時輸入框流光（預設關閉）**：靈感源自 [border-beam-ios](https://github.com/ismnoiet/border-beam-ios)，基於圓角矩形 SDF 的輕量 WebGL 著色器。Agent 執行期間沿輸入框邊緣等速滑動流光與柔和內暈，結束後平順淡出且閒置零 CPU/GPU 記憶體與運算消耗；與額度光環同時開啟時無縫切換，內建 `Gemini`、`極光`、`炫彩`、`霓虹`、`主題色`、`額度色` 6 套配色與「試用預覽」按鈕。
+<p align="center">
+  <img src="./images/card-sidebar-beam.webp" alt="側邊欄執行中會話流光預覽" width="100%" />
+</p>
+
+<p align="center">
+  <img src="./images/card-progress-orb.webp" alt="右側任務進度 3D 粒子球形態預覽" width="100%" />
+</p>
+
+- **工作時輸入框流光（預設關閉）**：基於輕量 WebGL 著色器，在 Agent 執行任務時沿輸入框邊框旋轉顯示，閒置後自動淡出並停止渲染；提供 6 套配色與 `0.25x - 2.0x` 速度調節。
+- **側邊欄執行中會話流光（預設關閉）**：圍繞側邊欄正在執行的會話顯示邊框動效，支援「底部掃光」「內發光脈衝」「外光暈脈衝」3 種樣式，等待審批時切換為琥珀色。
+- **3D 任務進度粒子球（可單獨關閉）**：在右側概覽「任務進度」中依執行階段即時變形切換 5 種 3D 粒子形態（思考推演、檢索查閱、工具執行、產生回覆、協作連線），視窗失焦或隱藏時自動暫停以減少資源佔用；可在設定頁「統計與增強」單獨關閉 3D 狀態球，僅保留文字清單與點陣進度條。
 
 ---
 
 ## 安裝與解除安裝
 
-> 環境需求：請先安裝並啟動過一次 Antigravity。優先使用本機 Node.js `>= 22.13`，若未安裝則自動使用用戶端內建的 `agy-node`，無須執行 `npm install` 或系統管理員權限。
+> 環境需求：先安裝並啟動過一次 Antigravity。優先使用本機 Node.js `>= 22.13`，未安裝時自動使用用戶端內建的 `agy-node`，不需要 `npm install` 或系統管理員權限。
 
 ### 方式一：交給 Agent 自動安裝（推薦）
 
-將下面這段指令直接傳送給 Antigravity 或其他可執行本機指令的 Agent：
+將下面這段提示傳送給 Antigravity 或其他可執行本機指令的 Agent：
 
-> 請幫我安裝 Agy Powertools：https://github.com/WhiteBr1ck/agy-powertools 。先閱讀 README 與 docs/INSTALL_AGENT.md，使用專案提供的統一安裝程式，優先使用本機 Node.js 或 Antigravity 內建執行環境。保留其他外掛、帳號設定與聊天記錄，不要強制關閉目前用戶端。安裝後確認版本並回報結果；若需要重啟請於最後提醒我。
+> 請幫我安裝 Agy Powertools：https://github.com/WhiteBr1ck/agy-powertools 。先閱讀 README 和 docs/INSTALL_AGENT.md，使用專案提供的統一安裝程式，優先使用已有 Node.js 或 Antigravity 內建執行環境。保留其他外掛、帳號設定和聊天記錄，不要強制關閉目前用戶端。安裝後核對版本並告訴我結果；需要重啟時最後提醒我。
 
-詳細步驟請見 [Agent 安裝指南](./INSTALL_AGENT.md)。
+詳細步驟見 [Agent 安裝指南](INSTALL_AGENT.md)。
 
 ### 方式二：命令列安裝
 
-從 [Releases](https://github.com/WhiteBr1ck/agy-powertools/releases) 下載最新 ZIP 並解壓縮（或 clone 本儲存庫），於專案目錄執行：
+從 [Releases](https://github.com/WhiteBr1ck/agy-powertools/releases) 下載最新 ZIP 解壓縮（或複製儲存庫），在專案目錄執行：
 
 ```powershell
 # Windows (PowerShell)
@@ -144,376 +196,258 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 sh ./install.sh
 ```
 
-覆蓋安裝會保留既有設定，不會強制關閉用戶端。完成目前任務後重啟 Antigravity，左側邊欄出現 **Powertools** 即可使用。macOS 無須建立第二個 `.app` 圖示，正常開啟原版 Antigravity 時若未偵測到除錯連接埠，外掛會自動帶參數重啟一次生效（內建防迴圈保護，亦可於設定或右側「外掛 -> Powertools」關閉自動重啟並改為手動點擊重啟）。
+覆蓋安裝會保留既有設定，不會強制關閉用戶端。重啟 Antigravity 後，左側邊欄出現 **Powertools** 即可使用。macOS 正常開啟原版用戶端若未偵測到除錯連接埠，外掛會自動帶參數重啟一次，也可在設定頁「系統與維護」產生 `~/Applications/Antigravity (Powertools).app` 直啟啟動器（因 macOS 依 Bundle ID 關聯 Dock 圖示，固定啟動器後原版應用會另佔一個執行圖示；不需要時可在設定頁點擊「刪除啟動圖示」或直接移至垃圾桶）。
 
 ### 更新與解除安裝
 
-- **應用內更新**：開啟 **Powertools -> 設定 -> 關於 -> 檢查更新**，點擊 **立即更新** 自動完成 SHA-256 校驗與替換，啟動失敗會自動回滾舊版。
-- **解除安裝**：執行 `powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1`（Windows）或 `sh ./uninstall.sh`（macOS / Linux / WSL2）。於指令末尾加上 `--keep-settings` 可保留個人設定。解除安裝不會影響原有聊天記錄、帳號與其他外掛。
+- **應用內更新**：前往 **Powertools -> 設定 -> 關於 -> 檢查更新**，點擊 **立即更新**；安裝套件經過 SHA-256 校驗，啟動異常會自動回滾舊版。
+- **解除安裝**：執行 `powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1`（Windows）或 `sh ./uninstall.sh`（macOS / Linux / WSL2）。末尾加 `--keep-settings` 可保留個人設定。解除安裝不會影響原有聊天記錄、帳號與其他外掛。
 
 ---
 
 ## 設定說明
 
-所有選項皆在 **Powertools -> 設定** 中即時生效並自動儲存（頁面底部支援恢復預設設定）。
+所有選項在 **Powertools -> 設定** 的 6 個分類分頁中即時生效，支援跨組搜尋、依分組恢復預設、匯出或匯入設定。
 
 <details>
 <summary><strong>展開檢視全部設定項、環境變數與資料目錄</strong></summary>
 
-### 介面與顯示
+### 常規與外觀
 
 | 設定項 | 預設值 | 說明 |
 | --- | --- | --- |
-| 啟用 Powertools | 開啟 | 外掛總開關；關閉後暫停所有介面增強，保留已儲存設定 |
-| 語言 | `简体中文` | 可選擇九種介面語言 |
-| 本機字體與字重 | 跟隨用戶端 | 依中文名稱或字體族名稱搜尋，選取後立即生效。字重可獨立設定，恢復預設會同時清除兩項設定。內建終端機沿用用戶端字體 |
-| 緊湊排版 | 開啟 | 收緊行高至 `1.4`、段落間距與工具列高，字體大小跟隨用戶端設定 |
-| 使用者訊息氣泡著色 | 關閉 | 為使用者傳送的訊息加上底色與細邊框，支援強調色、5 套預設、自訂顏色與 10%-100% 混合強度滑桿 |
-| 始終顯示會話目錄 | 開啟 | 在多輪對話左側常駐顯示輪次快速跳轉目錄 |
-| 切換會話時保持概覽 | 開啟 | 切換會話時保留右側概覽面板的展開狀態 |
+| 啟用 Powertools | 開啟 | 外掛總開關，關閉後暫停介面增強並保留設定 |
+| 語言 | 跟隨系統 | 支援 13 種介面語言 |
+| 本機字體與字重 | 跟隨用戶端 | 搜尋本機字體並設定介面與程式碼字體及字重，內建終端機保持預設 |
+| 緊湊排版 | 開啟 | 收緊聊天行高、段落間距與工具列高，保留用戶端字號 |
+| 使用者訊息氣泡著色 | 關閉 | 為使用者訊息加上底色與細邊框，支援強調色、5 套預設、自訂顏色與混合強度 |
+| 自訂樣式 (CSS) | 關閉 | 支援本機 `custom.css` 熱重載；Beta 提供多主題管理與 4 套內建預設 |
+| 標題列快捷概覽 | 關閉 | 在視窗右上角顯示快捷浮動視窗入口，不離開目前對話即可檢視面板 |
+
+### 動效與側邊欄
+
+| 設定項 | 預設值 | 說明 |
+| --- | --- | --- |
+| 動畫幀率 (Beta) | 跟隨螢幕 | macOS 端可選 15 / 24 / 30 / 45 / 60 FPS 上限以控制狀態動效與 3D 小球幀率 |
+| 工作時輸入框流光 | 關閉 | 工作時沿輸入框邊框顯示流光，支援 6 套配色與速度調節 |
+| 輸入框額度光環 | 關閉 | 沿輸入框外框顯示目前模型剩餘額度，可選週期與配色風格 |
+| 側邊欄執行中會話流光 | 關閉 | 執行中側邊欄會話顯示掃光或脈衝邊框，等待審批時切換琥珀色 |
+| 側邊欄標題顯示建立日期 (Beta) | 關閉 | 在側邊欄標題前顯示輕量 `MM-DD` 建立日期，不修改原始標題 |
+| 側邊欄進行中會話監控分組 | 關閉 | 在側邊欄頂部集中顯示執行中會話、子任務與等待審批項目，閒置自動隱藏 |
 | 專案預設顯示會話數 | `預設 (6)` | 控制側邊欄每個專案預設顯示條數（`預設 (6)` / `1-10` / `全部展開`） |
-| 拖入資料夾建立專案 | 開啟 | 將本機資料夾拖曳至側邊欄即可建立或開啟專案（僅限本機視窗） |
-| 拖入專案自動置頂 | 關閉 | 自動置頂透過拖放建立或開啟的專案 |
-| 側邊欄執行中會話流光 | 關閉 | 於側邊欄執行中會話列顯示沿邊緣平滑移動的流光（預設跟隨輸入框配色，亦可獨立選色、隱藏原生四圓點動畫或試用預覽；等待確認時自動切換為琥珀提示色） |
-| 側邊欄進行中會話監控分組 | 關閉 | 在側邊欄頂部置頂集中顯示所有進行中的會話、所屬專案、活躍子任務與等待確認提醒，支援折疊，無執行中會話時自動隱藏 |
-| 工作列未讀提醒 | 開啟 | 背景對話完成時於視窗與工作列標題前顯示 `(N)` 未讀數，切回後自動清除 |
+| 工作列未讀提醒 | 開啟 | 背景對話完成時在視窗標題前顯示 `(N)` 未讀數 |
+| 始終顯示會話目錄 / 保持概覽 | 開啟 | 多輪對話左側常駐輪次目錄，切換會話保留右側概覽展開狀態 |
+| 窄視窗固定概覽面板 | 關閉 | 視窗縮窄時保持右側概覽側停，也可透過概覽頂列圖釘切換 |
+| 輸入框工作樹與分支提示 (Beta) | 關閉 | 在輸入框上方顯示目前專案路徑與 Git 分支膠囊，點擊搜尋切換本機分支 |
 
-### 統計與進度
-
-| 設定項 | 預設值 | 說明 |
-| --- | --- | --- |
-| 概覽預設時間範圍 | `本輪週限額內用量` | 可選本輪週限額內用量、今天、24 小時、昨天、本週、本月、30 天或全部時間 |
-| 上下文圓環 | 開啟 | 在輸入框旁顯示上下文佔用圓環、快取複用與 Orchestrator 分模型拆解 |
-| 速度與統計 | 開啟 | 顯示生成速度儀表，點擊檢視會話統計與參考費用 |
-| 任務進度 | 開啟 | 在右側概覽顯示可折疊的任務清單、執行階段與步驟耗時 |
-| 概覽顯示帳號額度 | 關閉 | 在右側概覽底部以可折疊區塊顯示各模型組的 5 小時與週剩餘額度 |
-| 標題列快捷概覽 | 關閉 | 開啟後在視窗右上角標題列顯示 Powertools 快捷浮動視窗入口，無須離開目前會話即可檢視與管理全部面板 |
-| 輸入框額度光環 | 關閉 | 沿輸入框外框順時針顯示目前所選模型的剩餘額度（青綠 / 琥珀 / 紅） |
-| 光環額度週期 | `自動（較低項）` | 開啟光環後可選 `自動（較低項）`、`週限額` 或 `5 小時限額` |
-| 工作時輸入框流光 | 關閉 | Agent 執行時沿輸入框邊框平滑旋轉流光（閒置淡出零佔用）；與額度光環同時開啟時自動無縫切換，內建 6 套色板與「試用預覽」按鈕 |
-| 子智能體上下文與統計 | 開啟 | 在概覽子智能體清單、子智能體輸入框與主會話浮動視窗顯示子智能體統計 |
-| 每輪耗時 / 點擊展開工具 | 開啟 | 在已完成回覆頂部顯示總耗時，點擊展開工具呼叫與階段回報 |
-| 每輪底欄統計 | 關閉 | 在已完成回覆底部顯示當輪模型、快取命中率、輸入/輸出 Token 與預估費用，懸停檢視完整明細 |
-
-### 會話增強、帳號、代理與實驗性上下文
+### 統計與增強
 
 | 設定項 | 預設值 | 說明 |
 | --- | --- | --- |
-| 階段回報 | 開啟 | 執行期間回報目前進度，整輪完成後收合進頂部耗時列 |
-| 並行檢索與讀取 | 關閉 | 引導 Agent 在同一輪合併搜尋與讀取檔案，減少往返輪次 |
-| 原生搜尋支援全文檢索 | 開啟 | 增強頂部原生搜尋框，搜尋標題的同時檢索歷史對話正文、程式碼區塊與終端機指令，點擊直達對應輪次 |
-| 分支會話 / 訊息編輯 / 檔案右鍵 | 開啟 | 原生會話分支、原位訊息編輯與本機 / NAS / 檔案樹右鍵選單（含「開啟方式 >」本機應用與 `#L:C` 跳轉） |
-| 辨識貼上的 SSH 指令 | 開啟 | 在「新增專案 -> SSH Host」貼上 `ssh -p 連接埠 使用者@主機` 時自動填入 `使用者@主機:連接埠`（自動忽略密碼） |
-| 啟用多帳號切換 | 關閉 | 須確認風險提示；含側邊欄切換器、清單/卡片檢視、5H/週限額切換與耗盡自動切號 |
-| 啟用獨立代理（免 TUN） | 關閉 | 協定 / 主機 / 連接埠輸入、連通性測試、冷啟動提醒與強制 HTTP/1.1 |
-| 上下文目標（實驗性） | `預設` | 可選 `預設`、`256K`、`500K`、`1M`；`預設` 不更動用戶端原生設定 |
+| 合併統計其他來源用量 | CLI 開啟 / 其餘關閉 | 合併 `agy` CLI 用量；Beta 支援獨立開關 CLI、接入本機 T3 Code ACP 與安全預檢模型 |
+| 費用口徑 / 計數單位 / 顯示幣別 | 標準價 / `K/M/B` / `USD` | 支援國際或中文 `萬/億` 單位以及 16 種幣別即時匯率顯示 |
+| 上下文圓環 / 速度與統計 | 開啟 | 輸入框旁顯示上下文拆解與速度儀表，支援語意彩色、靜謐灰與僅圖示模式 |
+| 輸入框額度指示器 | 關閉 | 在上下文圓環旁顯示 `自動`、`5 小時`、`週限額` 或 `5 小時 + 週限額` 雙環 |
+| 任務進度 / 概覽顯示額度 | 開啟 / 關閉 | 右側概覽顯示 3D 狀態球（可單獨關閉）、點陣進度條、步驟清單與帳號 / Codex 額度 |
+| 子智能體統計 / 每輪耗時 / 底列統計 | 開啟 / 開啟 / 關閉 | 顯示子智能體用量、回覆頂部耗時（點擊展開工具）與單輪底列統計 |
+| 階段回報 / 並行檢索與讀取 | 關閉 / 關閉 | 工作時回報簡短進展並在完成後摺疊；可選提示模型同輪合併搜尋和讀取 |
+| 主對話思考塊預設展開 (Beta) | 關閉 | 主對話思考塊在產生與完成後保持展開，尊重手動摺疊 |
+| MCP 工具卡片自動收起 (Beta) | 關閉 | 原生 MCP 工具卡片完成後（或預設）自動收起，保護執行中、等待審批與出錯卡片 |
+| 原生搜尋全文檢索 | 開啟 | 在原生搜尋彈窗中同步檢索對話正文、程式碼區塊與終端機指令 |
+| 分支 / 編輯 / 匯出 / 檔案右鍵 | 開啟 | 會話分支、原位編輯、匯出 Markdown、右鍵「開啟方式 >」與貼上 `ssh` 指令 |
+| 貼上長文字自動轉為附件 | 關閉 | 貼上超過閾值（`1K-8K` 字元）的純文字時轉為會話私有 `.txt` 附件 |
+| Office 文件預覽 (Beta) | 關閉 | 離線預覽 `.xlsx`、`.csv`、`.tsv` 與 `.docx`（搜尋、分頁、工作表與大綱） |
+| 內建瀏覽器本機 HTML 預覽 (Beta) | 關閉 | 透過本機隨機權杖回環位址安全預覽本機 `.html` / `.htm` 檔案及同目錄資源 |
+| 拖曳資料夾到側邊欄建立專案 | 開啟 | 拖入本機資料夾直接建立或開啟專案，可選自動置頂 |
+
+### 帳號與網路
+
+| 設定項 | 預設值 | 說明 |
+| --- | --- | --- |
+| 啟用多帳號切換 | 關閉 | 首次開啟須確認風險提示；支援側邊欄切換器、隱藏 Claude / GPT 額度條與耗盡自動切號 |
+| 啟用獨立代理（免 TUN） | 關閉 | 支援 HTTP / SOCKS5 / HTTPS、自動偵測本機代理、連通性測試、強制 HTTP/1.1 與桌面直啟 |
+
+### 系統與維護
+
+| 設定項 | 預設值 | 說明 |
+| --- | --- | --- |
+| macOS 冷啟動自動重啟 / 直啟圖示 | 開啟 / 按需 | 無除錯連接埠冷啟動時自動帶參數重啟一次，或產生 `~/Applications` 直啟圖示 |
+| 上下文目標（實驗性） | `預設` | 可選 `預設`、`256K`、`500K`、`1M`；`預設` 不更動原生設定 |
+| 多裝置用量同步 | 關閉 | 透過共用資料夾或 SSH 彙總多裝置統計（不同步聊天內容），支援隱私脫敏匯出 |
+| WebDAV 同步 (Beta) | 關閉 | 同步設定、自訂 CSS 主題、自訂詞典與帳號非敏感備註，不上傳金鑰與權杖 |
+| 設定遷移與重設 | - | 匯出或匯入 JSON 設定（不含代理憑證與帳號金鑰），或恢復預設設定 |
+| 更新管道 | `穩定版 (Stable)` | 在「關於」欄切換穩定版與測試版，切回穩定版不強制降級 |
+
+### 進階功能（Beta）
+
+| 設定項 | 預設值 | 說明 |
+| --- | --- | --- |
+| 思考過程翻譯 / 步驟摘要翻譯 | 關閉 | 翻譯思考塊與步驟摘要，支援內建免費引擎或自訂 AI 模型、雙語對照與獨立目標語言 (Beta) |
+| 新會話標題自動翻譯 | 關閉 | 自動翻譯新建會話的外語標題並直接重新命名，Beta 支援自訂提示詞 |
+| 輸入框意圖預測 | 關閉 | 閒置且輸入框為空時在行內提示下一步續寫，按 `Tab` 採納 |
+| 輸入框提示詞增強 (Beta) | 關閉 | 預設 `Alt+Shift+E`（支援自訂快速鍵）結合專案上下文原位改寫草稿並支援一鍵還原 |
+| 子智能體 (Powertools) | 關閉 | 透過官方 MCP 將本機程式碼庫任務委派給本機 Codex、Claude Code CLI (Beta) 或自訂模型 |
+| 自訂供應商與模型選擇 | - | 管理 OpenAI、OpenAI Responses、Anthropic 與 Gemini 供應商，統一多欄指派各功能模型 |
 
 ### 環境變數與檔案路徑
 
 | 名稱 / 路徑 | 說明 |
 | --- | --- |
-| `ANTIGRAVITY_USER_DATA_DIR` | 使用獨立用戶端設定目錄時指定自訂使用者資料目錄 |
-| `ANTIGRAVITY_CLI_DATA_DIR` | 自訂 `agy` CLI 資料目錄路徑（預設自動合併 `~/.gemini/antigravity-cli`） |
-| `ANTIGRAVITY_CDP_PORT_FILE` | 明確指定 `DevToolsActivePort` 絕對路徑（相容 `AGY_BROWSER_ACTIVE_PORT_FILE`） |
+| `ANTIGRAVITY_USER_DATA_DIR` | 使用獨立用戶端設定目錄時指定使用者資料目錄 |
+| `ANTIGRAVITY_CLI_DATA_DIR` | 自訂 `agy` CLI 資料目錄（預設 `~/.gemini/antigravity-cli`） |
+| `ANTIGRAVITY_CDP_PORT_FILE` | 明確指定 `DevToolsActivePort` 路徑（相容 `AGY_BROWSER_ACTIVE_PORT_FILE`） |
 | `~/.gemini/config/plugins/agy-powertools/` | 外掛程式與執行腳本安裝目錄 |
-| `~/.gemini/antigravity/plugin_data/agy-powertools/` | 個人設定、帳號記錄、配額採樣與參考單價快取目錄 |
+| `~/.gemini/antigravity/plugin_data/agy-powertools/` | 個人設定、帳號中繼資料、配額記錄與單價快取目錄 |
 
 </details>
+
+---
+
+## 社群伴生擴充套件
+
+下列擴充套件由社群作者在獨立儲存庫維護發布，不包含在 Powertools 官方發行套件內。它們依約定邊界與 Powertools 協同運作，安裝方式、相容範圍與問題回報請以對應儲存庫為準，使用第三方擴充套件前請自行評估風險。
+
+- **[agy-supplier-models](https://github.com/holoiallo/agy-supplier-models)**（作者 [`@holoiallo`](https://github.com/holoiallo)，[Releases](https://github.com/holoiallo/agy-supplier-models/releases)）：複用 Powertools 自訂供應商設定，將第三方模型接入原生模型選擇器，用於主對話直連、工具呼叫及與原生模型混用。
+- **[agy-colab-panel](https://github.com/cyscjl/agy-colab-panel)**（作者 [`@cyscjl`](https://github.com/cyscjl)，[Releases](https://github.com/cyscjl/agy-colab-panel/releases)）：在原生外掛視窗或右側概覽檢視 Google Colab 剩餘 CU 餘額、監控執行個體 RAM / GPU 佔用，支援背景保活與自動排隊。
+- **[agy-powertools-mods-windows-tray](https://github.com/Arcueid77/agy-powertools-mods-windows-tray)**（作者 [`@Arcueid77`](https://github.com/Arcueid77)，[Releases](https://github.com/Arcueid77/agy-powertools-mods-windows-tray/releases)）：Windows x64 系統列助手，按需將最小化的 Antigravity 視窗隱藏至系統列並一鍵還原原視窗。
+- **[agy-powertools-mods-agent-commander](https://github.com/buguoshixc/agent-commander)**（作者 [`@buguoshixc`](https://github.com/buguoshixc)，[Releases](https://github.com/buguoshixc/agent-commander/releases)）：透過標準 ACP/CLI 協定將本機 DSH、Qoder Desktop/CLI、OpenCode、Gemini CLI 等程式碼 Agent 接入 Powertools 子智能體與官方 MCP。
+
+**開發自己的伴生擴充套件**：詳見 [社群伴生外掛開發指南](COMPANION_PLUGINS.md)。新外掛須遵循 `agy-powertools-mods-<slug>` 目錄與 ID 命名規範，與 `agy-powertools` 同層並排安裝於 `~/.gemini/config/plugins/` 下（不修改本體檔案），為自訂注入根節點加上 `data-agy-ext-root` 標記並以唯讀方式複用主題 CSS 變數與供應商中繼資料；完成後可透過 Pull Request 在 `plugins/registry.json` 提交收錄申請。
 
 ---
 
 ## 更新日誌
 
-### v2.19.12
-
-**問題修復與純唯讀可觀測性**
-- `accounts` 吸收 PR #296：對齊即時 `capabilities().email`，在切換與編輯時保留並顯示 `credentialMismatch` 內聯告警，並修復 POSIX 外部改寫金鑰後的切換復原
-- `progress` 新增純唯讀串流斷流歸因與靜默提示（零干預原生請求，#297）：於錯誤表與重試浮層標示「斷流超時」，並於串流/思考連續靜默超過 90 秒時在總覽進度顯示提示
-- `ui` 吸收並加固 PR #236：修復 Linux X11 無邊框視窗視口溢位導致底部列與浮層遭裁切的問題，僅於 Linux 非縮放溢位時生效，Windows 與 macOS 零影響
-
-### v2.19.11
-
-**體驗打磨與問題修復**
-- `outline` 窄螢幕 / 分割檢視下透過 CSS 直接保留 Antigravity 原生會話目錄（`conversation-navigator.invisible`）並預留左側微距，不再以圓點清單覆蓋正文；同時將備援目錄重繪為 Antigravity 同款細橫線刻度與漸隱遮罩（#280）
-- `subagent` 修復 Codex 速度檔位（`service_tier`）重複與硬編碼預設問題：嚴格依 Codex CLI `serviceTiers` 動態讀取真實檔位（如 `Fast` / `Ultrafast`，跳過已廢棄的 `additionalSpeedTiers` 重複項），無檔位模型自動隱藏設定列並於切換模型時清空失效檔位（PR #295）
-
-### v2.19.10
+### v2.20.6
 
 **新功能**
-- `subagent` 新增並強化 Codex `service_tier`（速度檔位）設定與 MCP 覆寫參數，完整支援全部 13 種介面語言（PR #295）
+- **update** 支援在 `~/.gemini` 為 Git 儲存庫的 dotfiles 環境中透過環境變數允許更新外掛 (#607, #616)
 
-**問題修正與可靠性**
-- `proxy` 支援遠端 `http://` 代理路由，於 `createProxyFetcher` 中補充具快取的作業系統代理回退，並為 Codex 子程序注入代理環境變數（#291）
-- `updates` 為 `!canInstall` 更新檢查結果套用 15 分鐘短重試 TTL，並於 `HEAD` 資源探測遭拒時自動回退至 `Range: bytes=0-0` 的 `GET` 探測（#283）
-- `outline` 接管窄螢幕與右側欄版面下被隱藏（`invisible`）的原生會話大綱，並透過 `MutationObserver` / `ResizeObserver` 持續追蹤版面與可見性變化（#280）
-- `composer` 將僅含 `/btw` 側邊對話的活動排除於主輸入框流光動畫之外，同時保留真實子智能體的流光提示與側邊欄追蹤（#289）
+**問題修復**
+- **ui** 修復回覆中出現兩個單波浪號（如數值範圍）時中間文字被誤渲染為刪除線的問題，保留標準雙波浪號刪除線 (#618)
+- **perf** 減少背景閒置狀態下用量快取與額度取樣檔的重複全量寫入 (#617)
+- **composer** 本機複製貼上文字、程式碼或日誌等非媒體檔案時，對齊原生拖放直接轉為路徑參照 (#597)
+- **translation** 隔離思維過程翻譯的待譯文字並攔截異常輸出，避免模型誤將內容當作指令執行或污染快取 (#604, #610)
+- **subagents** 支援為 GPT-6.3 Astra 選擇 persistent 思考層級並識別輕量推理自動檔位 (#605, #613)
+- **i18n** 修復自訂詞典（`custom-i18n.json`）在首頁歡迎語和快捷建議上不生效的問題 (#614)
+- **windows** 修復 Windows 使用者名稱包含中文或括號時處理程序偵測失敗的問題 (#606, #615)
+- **privacy** 補充對請求標頭認證資訊與存取金鑰的脫敏處理 (#570, #571)
 
-### v2.19.9
+### v2.20.5
 
-**新功能**
-- `composer` 強化上下文與會話統計彈層：上下文分類支援摺疊展開子項（去除重複 `skills` 並按比例折算精確計數）；吞吐折線圖新增常駐無跳動明細條（輸出、TTFT、重試與流式 / 整包標記）；於「首 Token 延遲」提示中顯示 `最近 | P50 | P90 | 均值`，於「快取命中」與「API 參考費用」提示中顯示快取預估節省；並於「更多統計」中新增自動重試計數及錯誤摘要，以及多模型會話的預設摺疊「按模型分布」（#264）
-- `overview` 強化概覽互動與分布檢視：支援點擊專案、模型或裝置進行跨卡片聯動篩選與可關閉篩選標籤（切換時間範圍時自動清理失效篩選），支援從專案、模型與錯誤數一鍵下鑽至請求 / 錯誤事件表，並於完整頁與快捷浮窗切換分頁時保留概覽篩選與檢視狀態；模型統計表新增首字 `P50 / P90` 與 Token 構成提示；將用量分布與裝置分布拆分為緊湊並排的 Token / 費用雙卡，並補充未定價覆蓋率與多帳號非共享池週週期來源提示（#275）
+**問題修復**
+- **accounts** 帳號清單讀取失敗時，不再覆寫已儲存的帳號和備註 (#581, #600)
+- **native** 修正視窗長時間開啟後外掛反覆斷線重連的問題 (#572)
+- **macOS / Linux** 修正 macOS 和 Linux 從舊版升級後背景喚醒失敗或意外開啟視窗的問題 (#584)
+- **update** 關閉自動檢查後取消排程中的自動安裝，跨視窗同步設定並減少誤報安裝失敗 (#582)
+- **composer** 編輯歷史訊息時保留修改後的檔案參照和換行，重送失敗不再覆寫草稿 (#579)
+- **progress** 持續顯示執行中的平行工具，新一輪不再顯示上一輪的錯誤和任務 (#576)
+- **usage** 補齊新版 Orca 的對話統計，修正歷史模型名稱和用量明細更新 (#583, #598, #599)
+- **translation** 清除翻譯快取後，先前發出的請求不再寫回舊譯文 (#578)
+- **ui** 修正底欄數字跳動和側欄流光未跟隨主題色的問題，統計視窗字級與原生選單一致 (#569, #596, #601)
 
-### v2.19.8
+### v2.20.4
 
-**新功能**
-- `paste` 支援超大剪貼簿純文字貼上（1-32 MiB）：將超過 1 MiB 的貼上純文字非同步寫入 PowerTools 本機資料目錄（自動執行 14 天 / 256 MiB 清理），並以檔案參照形式插入輸入框，涵蓋全部 13 種介面語言（PR #265，感謝 @LeonMinGod）
-
-**問題修正與可靠性**
-- `composer` 從速率統計與折線圖中過濾壓縮等輔助及零輸出請求、對齊視窗平均值並以 `xxxms` 格式化亞秒級首字耗時；抑制壓縮後殘留的舊快取占比條、超限時繪製完整錯誤環、對齊色塊索引、為 1M 上下文視窗顯示 `<0.1%`；將 `SpeedIcon` 切換為對數刻度、縮排思考 Token 並補充 13 種語言說明，修正等比縮放 SVG 的懸停座標偏移（PR #260、#261、#262，感謝 @GavinYeow123）
-- `overview` 修正低於 1 美元的費用折線圖被壓平、年度熱力圖未來日期與可見視窗縮放、未定價專案 `-` 與第 6 名以後 `__other__` 醒目標示及未滿一天提示卡、0 Token 空標題列、`yesterday` / `24h` 範圍彙總、失效帳號篩選回退、逾 10 萬筆請求呼叫堆疊溢位、別名/裝置名稱防誤翻譯，以及模型列舉回填與備援 ID（PR #273、#274，感謝 @GavinYeow123）
-- `quota` 區分週額度 `expired`（已過重置時間）與 `unstarted`（未啟動）狀態並套用 7 天週期裁剪；新增定向 WAL / 24h 與有界目錄同伴手動重新整理，避免全量歷史資料庫掃描；對齊概覽與健康面板的 `recorded` / `retryErrors` 指標及串流優先 `avgTps`（#276，感謝 @GavinYeow123）；視窗隱藏或切換至非儀表板分頁時暫停 15 秒輪詢（#275，感謝 @GavinYeow123）
-- `session` 將 `telemetry` Token 總量對齊 SQLite `requests` 表、對 `errorCount` 去重並於 `modelTimeMs` 中計入非串流與檢查點耗時；依 `mtimeMs:size` 快取價表與匯率讀取，並在本機狀態快取中納入 UTC 日期（#263，感謝 @GavinYeow123）
-- `accounts` 在候選帳號查詢前後與倒數執行前重新驗證 `stillDepleted()`，避免額度已恢復時誤切號，並於單分組情境下提供 `active` 回退（PR #259，感謝 @yulong-ge）
-- `sidebar` 強化多分頁側邊對話任務的 DOM / Fiber 識別與共享狀態提供者清理，避免背景側邊對話狀態遺失（#272，感謝 @foreverchen9）
-
-### v2.19.7
-
-**新功能**
-- `accounts` 在「設定 -> 帳號 -> 自動切號」下新增「觸發額度分組」（`autoSwitchQuotaGroup`，支援 `any` / `active` / `gemini` / `claude`，預設 `any`），控制哪組額度觸發 5% 預檢、耗盡自動切號與候選帳號排序，涵蓋全部 13 種介面語言（#250，感謝 @Ceasers）
-
-**問題修正與可靠性**
-- `quota` 修正 `remainingFraction` 短暫反彈或抖動造成的 `segDelta` 重複計算問題，改以連續下行區間的伸縮差值與單調下行檢查點處理，並強化 `cycleStartMs` 邊界裁剪（#253，感謝 @fanchengliu）
-- `sidebar` 切換會話後仍於側邊欄「進行中」分組持續追蹤背景執行的 `/btw` 側邊對話任務（4 秒節流探測、60 秒過期）（#252，感謝 @Ceasers）；將 Beta AI 執行中輪次檢查限定在目前會話，避免背景任務鎖定閒置或新建會話（PR #257，感謝 @nyt999sq）
-- `ui` 為未滿或已耗盡的輸入框額度光環加入低干擾主題自適應閉合底軌，讓剩餘額度進度更清晰可辨；視窗失焦但仍可見時將輸入框流光節流至約 20fps 而非中途定格，視窗隱藏時則維持完全暫停（#254，感謝 @axunhiro-source）
-- `windows` Windows 直接啟動捷徑改以 `windowsHide: false` 啟動 Antigravity，讓主視窗立即顯示（#256，感謝 @sfgawrgarf）
-- `subagent` 為 Codex 模型目錄新增 `models_cache.json`（4 MiB 上限）與 `[desktop] enabled-reasoning-efforts` 回退及 15 秒降級 `config.toml` 快取 TTL，保留已儲存的 Codex 思考深度並在所選模型未設定時提供非降級提示（涵蓋全部 13 種語言），同時於 `SubagentWorkspaceView` 即時同步 `phase`（PR #255，感謝 @nyt999sq）
-
-### v2.19.6
-
-**新功能**
-- `overview` 概覽「模型統計」表於「費用」欄右側新增「平均首字」（`Avg TTFT`）欄並涵蓋全部 13 種介面語言，當存在真實串流樣本時自動排除緩衝尾包更新樣本（`isBufferedTailFlush`）（PR #234，感謝 @qimengdunjia；尾包過濾靈感參考 PR #239，感謝 @Hi-Jiajun）
-- `sync` 多裝置用量同步新增預設關閉的「共享同一額度池（家庭組）」開關，供不同帳號共用同一家庭組額度的已同步裝置合併計算，同時修正「全部帳號」週額度篩選與延遲同步下的 `remoteGapLocked` 復原問題（#237，感謝 @Fang-Zang）
-
-**問題修正與可靠性**
-- `subagent` 修正 MCP stdio 結束時 150s+ 死結、Shell/Codex 孫處理程序 stdio 管線卡住、未設上限的 `Retry-After` 休眠、壓縮 `max_completion_tokens` 回退與 UTF-8 邊界截斷，以及 `live-status.json` 跨處理程序競態問題（#244，感謝 @GavinYeow123）；將 Codex 閒置看門狗預設逾時提高至 15 分鐘，新增 rollout 檔案成長心跳與可設定的 `idleTimeoutMs`（#247，感謝 @SmileYangzy）
-- `backend` 解決 7 項核心後端邊界情況：重新載入帳號時保留 `availableModels`、`parseSessionData` 匯出 `workspace`、Codex `app-server` 升級 `SIGKILL` 強制終止、翻譯器處理 CRLF Markdown 程式碼區塊圍欄、本地化更新說明未命中快取鍵不符、Sidecar 設定寫入防護，以及最長前綴模型定價比對與有限數值/日期防護（PR #241，感謝 @GavinYeow123）
-- `ui` 修正 `ProgressOrb` 完成後懸停觸發的 60fps RAF 洩漏、`ComposerWorkingBeam` 2Hz `MutationObserver` 風暴與 WebGL 上下文遺失回退、隱藏視窗 4Hz 警示輪詢及側邊欄拖曳調整寬度狀態卡死問題（PR #242，感謝 @GavinYeow123）；防止 Antigravity 內建瀏覽器 `WebContentsView` 遮擋停靠的子代理面板（#248，感謝 @SmileYangzy）
-- `windows` Windows 直接啟動捷徑回退使用內建 `%APPDATA%\Antigravity\bin\agy-node.cmd`（PR #240，感謝 @statertly-pixel），並將 Windows 重新啟動背景工作程序與 `cmd.exe` 分離，讓 `conhost.exe` 正常關閉而不再殘留（#238，感謝 @sfgawrgarf）
-- `security` 保留動態更新的 i18n 屬性、防止自動允許權限由 `once -> session` 越權升級，並強化代理 URL 憑證遮蔽、IPv6 `CONNECT` 與 RFC 1928 SOCKS5 處理（PR #243，感謝 @GavinYeow123）；要求綁定 RPC 前先完成明確的 CDP Hub 探測、保護遠端或未探測視窗上的 `file.*` RPC、直連跨來源重新導向時移除 `x-api-key`/`x-goog-api-key`，並收緊 macOS 啟動器清理與 Windows `.cmd`/ADS 檢查（#246，感謝 @GavinYeow123）
-- `perf` 將對話記錄搜尋升級為具預算控制的非同步 I/O，支援 JSON 跳脫查詢預篩與精準尾部輪次/標題復原；DB 解析快取擴充至 128 筆 LRU 並為 `subagents.stats` 加入檔案時間戳快取；限制 `usage-sync` 快取大小並清理孤立 SSH 快照；工作區工具強制 10 MiB 檔案上限與 Worker 隔離的正規表示式逾時防護（#245，感謝 @GavinYeow123）
-
-### v2.19.5
-
-**新功能**
-- `i18n` 新增泰語（`ไทย`，第 13 種介面語言），涵蓋原生選單、設定頁、倒數計時與思考翻譯略過偵測（PR #232，感謝 @EEMEEMMEEx）
-- `pricing` 擴展即時匯率顯示至 16 種全球主流幣別（`USD`、`CNY`、`HKD`、`TWD`、`EUR`、`GBP`、`JPY`、`KRW`、`THB`、`SGD`、`CAD`、`AUD`、`BRL`、`TRY`、`VND`、`RUB`），`JPY`/`KRW`/`VND` 自動以無小數位格式顯示並相容舊版 `fx-rate.json` 快取（基於 PR #232 擴展，感謝 @EEMEEMMEEx）
-
-**問題修正**
-- `quota` 收緊背景額度同步策略：背景定時輪詢、每輪對話結束與一般開啟概覽頁均改為僅讀取用戶端 `language_server` 本機快取，不再於背景自動觸發 `forceRefresh: true`；未開啟額度相關顯示/自動切號且未開啟面板時停止背景輪詢；手動重新整理加入 30 秒冷卻，耗盡自動切號核實加入 5 分鐘冷卻（#231，感謝 @xCube007）
-- `ui` 統一設定頁主列與子抽屜標題、滑桿標籤及說明文字的字級、字重與行距層級，避免 macOS 等平台下子項標籤顯得比父列更粗或排版擁擠（#225，感謝 @inkcoalw-arch）
-
-### v2.19.4
-
-**問題修正**
-- `updates` 修正 Windows 應用內熱更新在候選 Sidecar `/health` 逾時時誤判回退的問題：逾時後透過本機除錯連接埠複核即時渲染器版本、指令碼指紋與就緒狀態，並在探測前後複核同一候選 Sidecar PID 與身分仍存活（參考 PR #213 並補充 PID 後置複核，感謝 @xiaojinlucky）
-- `windows` 修正 PowerShell `ConstrainedLanguage` 受限模式下 `install.ps1` / `uninstall.ps1` 呼叫 `[Environment]::GetFolderPath` 發生錯誤的問題（改用 `$env:APPDATA` 與 `node --version`），並在 `credential-vault` 偵測到 `Add-Type` 遭受限模式原則封鎖時輸出遮罩後的診斷日誌與可操作的介面提示（#210，感謝 @Ceasers）
-- `progress` 3D 任務進度狀態球在使用者開啟該選項後，不再因作業系統關閉動畫（`prefers-reduced-motion`）而停止動畫（比照 #174），同時保留視窗失焦或隱藏時的自動暫停（#215，感謝 @Myoontyee）
-
-### v2.19.3
-
-**問題修正**
-- `sync` 修正 `scripts/sync.mjs` 傳入 `set-dir --disable` 或 `add-ssh --disable` 時仍執行立即同步的問題；同步協調器現將本機快照匯出排入佇列循序處理，並於發布前重新確認啟用狀態與設定版本（#180，感謝 @csszyft）
-- `quota` 修正未收錄定價的新模型請求遭略過導致 Token 數、請求數與檢查點漏計及誤判遠端消耗缺口的問題；週期內含未定價請求時仍維持 Token 估算並暫停美元推算，待定價補齊後自動恢復（#182，感謝 @csszyft）
-- `subagent` `external_worker_run` 支援 `waitMs: 0` 與 `async: true` 以在序列式 MCP 派發下立即非阻塞啟動並查詢狀態，且省略 `cwd` 時不再回退至外掛安裝目錄（#183，感謝 @GavinYeow123）
-
-### v2.19.2
-
-**新功能**
-- `updates` 於 **設定 -> 關於** 新增「穩定版 (Stable)」與「測試版 (Beta)」雙更新管道，支援 SemVer 2.0 預發行版本比較、依管道隔離快取、切回穩定版不強制降級，以及精簡的 Beta 徽章
-- `progress` 於「任務進度」下方新增「顯示 3D 狀態球」（`progressOrb`）子開關，關閉後可停用 3D 狀態球畫布並妥善停止動畫迴圈，同時不造成版面位移（#205，感謝 @lkw0831）
-
-**問題修正**
-- `updates` 當 Powertools 免 TUN 代理與環境變數代理皆未設定時，自動回退至作業系統代理（Windows/macOS/Linux），並於系統代理無法連線時自動回退為直連（#203，感謝 @notsoabstract）
-- `sidebar` 修正側邊欄懸停回覆預覽卡片於 150ms 內移出或游標移往非列目標時卡住未關閉的問題，新增指標移動邊界防護與孤立卡片清理機制（#207，感謝 @Hibioru421）
-- `sidebar` 修正「隱藏原生四圓點旋轉動畫」未能隱藏監控分組旋轉圖示與進行中子任務/子智能體列旋轉圖示的問題（#202，感謝 @foreverchen9）
-- `host` 為即時注入加入 `bundleHash` 內容指紋，使同版本覆寫安裝無須重啟即可立即熱重載介面
-
-### v2.19.1
-
-**新功能**
-- `custom-css` 新增預設關閉、可持久化並支援熱重載的自訂 CSS 編輯器（`custom.css`）與 AI 提示詞助手（#184 / PR #187，感謝 `@csszyft`）
-- `subagent` 新增選取文字浮動「引用」按鈕與追問輸入框引用標籤、原生折疊工具分組、24 項 LRU 詳情快取，以及「清除已完成」按鈕（PR #185，感謝 `@csszyft`）
-- `subagent` 新增直連 API 四協定 SSE 串流輸出（含心跳逾時與自動重試），以及搭配模型上下文視窗目錄的自動上下文壓縮（PR #185，感謝 `@csszyft`）
-- `turn-meta` 於使用者氣泡下方右對齊顯示獨立手動 `/compact` 輪次費用，並過濾空白、失敗與 429 生成記錄以免拉偏壓縮估算（PR #190，感謝 `@csszyft`）
-- `updates` 於 **設定 -> 關於** 依 `docs/README_<LANG>.md` 完整在地化全部 12 種語言的更新日誌，支援雙語回退與非阻塞延遲載入（PR #198，感謝 `@nhattuan612`）
-
-**問題修正**
-- `update` 解耦跨版本更新套件校驗（`crossVersion`），發生錯誤時直接呈現錯誤詳情而非停在「正在下載...」，新增 `update-worker.log` 與 Worker 異常終止快速失敗機制，並為下載中更新橫幅新增關閉按鈕（#177、#193、#197 / PR #191，感謝 `@jakero`）
-- `subagent` 將右側 Powertools 子智能體概覽與停靠側欄嚴格限定於目前活動會話（切換至空會話時自動隱藏，並支援依會話恢復與內嵌「目前 / 全部」切換），強化併發父會話歸屬判定，修正使用者氣泡圓角裁切與 Flex 橫向溢位，並將「引用」與「網路搜尋」改用內嵌 SVG 圖示
-- `subagent` 修正 Windows npm 全域 `codex.exe` 墊片偵測並補上 Store MSIX ACL 權限提示（#176 / PR #186，感謝 `@GavinYeow123`）；移除硬編碼 `maxTokens` 上限並加入空思考保護（PR #178，感謝 `@csszyft`）；保留 Gemini `thoughtSignature` 與原生 `functionCall.id` 並顯式標記 `syntheticId`（#181 / PR #194，感謝 `@BigApple12138`）；允許直連 `http://` 自訂 AI 供應商端點（#201）
-- `ssh` & `translate` 還原 `lib/native-client.js` 中遺失的 `reconnectSshWindow` 匯出（#170 / PR #171，感謝 `@qimengdunjia`）、`lib/translator.mjs` 中的 `useCache`/`kind: 'title'` 支援，以及 Sidecar 設定同步（PR #175，感謝 `@everlst`）
-- `accounts` 強化 Windows 重啟安全性（Junction/重解析點檢查、回執驗證、`runSwitchExclusive` 互斥鎖與 Win32 `1168` 錯誤區分），並在無須 VBScript 的情況下跨帳號切換重啟保留未傳送的輸入框草稿（#188 / PR #189，感謝 `@csszyft`）
-- `ui` & `i18n` 去除 Beta 設定重複區段標題（「翻譯」/「輔助與代理」），修正 QuickPopover 設定項因 flex-shrink 遭裁切、修正各語言下「請求」表格時間戳與模型欄重疊問題（PR #199，感謝 `@jakero`），並補齊全部 12 種語言遺失的原生介面翻譯（PR #192，感謝 `@Assistest`）
-
-### v2.19.0
-
-**新功能**
-- `overview` 概覽新增依專案/工作區用量分布圓環圖與 28 格活動熱力清單，支援依 Token、請求數與費用切換（PR #167，感謝 `@hankexu`）
-- `ssh` Linux SSH 視窗支援遠端多帳號憑證加密備份、切換重連與依請求時段歸屬用量統計（#170 / PR #171，感謝 `@qimengdunjia`）
-- `sidebar` 側欄「進行中」置頂監控分組支援可選保留未讀會話、拖曳或鍵盤調高及懸停回覆預覽（#165 / PR #172，感謝 `@FlowerOfFire`、`@openai0229`）
-- `translate` 進階功能新增可選「新會話標題自動翻譯」，直接呼叫本機原生介面重新命名新會話且不覆蓋歷史與手動修改標題（PR #175，感謝 `@everlst`）
-- `auto-allow` 統計與增強新增預設關閉的「自動允許權限審批」，支援授權範圍與僅 Turbo 模式限制（PR #166，感謝 `@shusfun`）
-- `windows` 免 TUN 代理新增 Windows 桌面一次直啟捷徑，雙擊直接注入代理與除錯埠，免去冷啟動後二次重啟（#168，感謝 `@wuyi-levard`）
-- `ui` 最佳化窄視窗排版、分頁內容橫滑切換、統一浮卡收合動效與固定吸頂篩選列（PR #162，感謝 `@ChouChiu`）
-
-**問題修正**
-- `subagent` 精簡輔助側欄頂欄僅保留標題與核心按鈕，收窄內容欄與輸入框至 680px 對齊原生風格，並移除頂欄多餘的「子智能體」分頁
-- `subagent` 修正 Codex 與直連子智能體上下文視窗誤算：即時讀取 Codex rollout `last_token_usage` 與模型真實視窗，同時修正 Anthropic 分離快取統計
-- `subagent` 修正長任務子智能體觸發 3 分鐘 MCP 逾時的問題：背景任務解耦執行、預設 120s 優雅讓出並支援 `waitOnly` 無縫續等，同時引入活躍串流閒置看門狗
-- `quota` 修正新環境登入已消耗帳號時額度估算偏低的問題：持久化週期遠端消耗標記（超過 16 個檢查點不遺失），放寬首次採樣遠端判定，並在累積有效本機增量段後優先依真實增量推算
-- `accounts` 修正側欄帳號浮層超過 3 個帳號時卡片互相擠壓重疊的問題（#173，感謝 `@onekuta`）
-- `tooltip` 修正每輪底欄統計懸停彈窗移出後無法關閉的問題（#169，感謝 `@Hibioru421`）
-- `motion` 使用者手動開啟的輸入框與側欄流光不再因 Windows 關閉系統動畫效果而靜止不動（#174，感謝 `@YttriumWillow`）
-- `windows` 安裝與熱更新在中文/非 ASCII 使用者名稱或 `agy-node.cmd` 失效時自動回退至本機純 ASCII 路徑 `node.exe`，解決 Sidecar 無法啟動問題（#138，感謝 `@xyjddd`）
-
-**效能最佳化**
-- `motion` 視窗失焦或隱藏時自動暫停輸入框流光與 3D 進度球渲染以降低背景資源佔用（PR #162）
-- `sidebar` 收窄懸停回覆預覽時的 DOM 觀察範圍，避免監聽全頁節點與重複觸發版面計算
-
-### v2.18.0
-- **子智能體 (Powertools)（Beta，預設關閉）**：透過官方 MCP（`agy-powertools_external`）與漸進式 Skill，將本機程式碼庫的讀寫、測試與審查任務委派給本機 OpenAI Codex（自動偵測獨立 `codex` CLI 與 Windows Store / macOS `Codex Desktop` 內建二進位檔，依原始大小寫動態取得模型目錄與單一模型推理強度）或四協定自訂供應商模型；零 `PreInvocation` Hook，不增加一般對話的額外 Token 消耗。
-- **原生停靠側欄、分頁與全螢幕工作區**：右側概覽新增 `32px` 單列 `子智能體 (Powertools)` 清單（含上下文圓環與精確模型名稱）；點擊即可於原生輔助分欄停靠檢視並融入原生分頁列，或展開為獨立全螢幕工作區，複用原生 Markdown、折疊區塊與使用者氣泡呈現思考過程、工具呼叫、`+X -Y` 檔案變更、上下文與速度浮動視窗、底部多輪續聊，以及可複製的 Codex 終端機接管指令。
-- **工作區工具引擎與四協定原生網路搜尋**：直連 API 供應商子智能體支援行號讀取、glob/grep 全域搜尋、LCS 精確行差異統計、單輪唯讀工具並行執行、逐步驟原子持久化會話狀態，以及 OpenAI / OpenAI Responses / Anthropic / Gemini 四協定原生網路搜尋（不支援時自動降級並快取）。
-
-### v2.17.3
-- **新增輸入框貼上長文本自動轉為原生 `.txt` 附件（closes #135）**：在「統計與增強 -> 會話增強」新增預設關閉的「貼上長文本自動轉為附件」開關及可設定觸發閾值（`1,000` / `2,000` / `4,000` / `8,000` 字元）；開啟後於主/子智能體輸入框貼上超長日誌或程式碼自動轉為 Antigravity 原生 `pasted-N.txt` 附件（僅存於會話私有 `.user_uploaded/` 目錄，不污染專案工作區與 Git），內建超過 1MB / 已滿 5 個附件 / 含圖片檔案 / SSH 受限時自動回退原生貼上，以及異常全文恢復保底機制。
-- **新增多裝置用量同步與概覽裝置分布（整合並加固 PR #140，感謝 `@oxibys`）**：在「系統與維護」新增預設關閉的「多裝置用量同步」，支援透過共享目錄或 SSH 彙總多台裝置的請求與費用統計（不傳輸聊天正文），同步新增概覽頁「裝置分布」圓環與裝置篩選、請求表裝置標記以及命令列 [scripts/sync.mjs](../scripts/sync.mjs)；加固關閉狀態零 I/O 與零 SSH 掃描、`sync.status` 全非同步非阻塞防 SMB/NAS 卡頓、對端 JSON 白名單校驗與路徑防護、`retryErrors` 與 `CHECKPOINT` 壓縮相容、接入 [atomic-fs.mjs](../lib/atomic-fs.mjs) 原子寫入與全 12 語種對齊。
-- **新增免 TUN 代理「一鍵自動檢測本機代理」（參考並精簡重寫 PR #155，感謝 `@x1han`）**：新增純非同步 [proxy-detect.mjs](../lib/proxy-detect.mjs)，僅在點擊「帳號與代理 -> 網路代理」中的「自動檢測」時按需探測系統代理（Windows 完整路徑 `reg.exe`、macOS `scutil`、Linux `gsettings` 手動模式、WSL2 宿主機）、環境變數與 6 個常見代理埠（避開 `8080`/`8888` 開發伺服器），全部經真實 TLS+HTTPS 連通校驗杜絕誤判；切換至不同 `host:port` 候選項時強制清空舊 `authDraft` 防止憑證跨代理外洩，並完整覆蓋 12 種介面語言。
-
-### v2.17.2
-- **修正意圖預測未捕獲異常導致伴生程序崩潰及推理模型相容性（closes #152）**：修正 [intent-predictor.mjs](../lib/intent-predictor.mjs) 取消或請求失敗時 `.finally()` 衍生拒絕引發的 Node 24 伴生程序崩潰；`maxTokens` 由 `70` 提升至 `256`、禁止快取空結果並自動剝離 `<think>`/`<thought>` 區塊；[ai-provider.mjs](../lib/ai-provider.mjs) 支援省略 `temperature` 並在介面因 `temperature` 回傳 HTTP 400 時自動無參數重試一次；思維翻譯手動模式下按鈕自動置頂顯示，無需捲動長思考區塊。
-- **右側「任務進度」重構並即時解析原生 `update_steps` 清單（closes #139）**：[progress.mjs](../lib/progress.mjs) 解析 `PLANNER_RESPONSE` 中的 `update_steps`（相容 JSON 字串與陣列、對應全部 5 種狀態並與 `task.md` 依最新時間共存、未完成清單跨輪續接）；[native-panels.js](../lib/native-panels.js) 保留無外環純 3D 粒子球，新增 20 點微距點陣膠囊進度條、對齊 Antigravity 原生單色清單圖示（非執行態暫停步驟自動切為雙豎線 `pause` 替代靜止缺口圓），有步驟清單時預設將工具軌跡收納至底部 `工具呼叫 N >` 點擊就地展開。
-- **統計並計價 `CHECKPOINT` 上下文壓縮請求（整合並精修 PR #161，感謝 `@csszyft`）**：[database.mjs](../lib/database.mjs)、[analytics.mjs](../lib/analytics.mjs)、[dashboard.mjs](../lib/dashboard.mjs) 與 [session-parser.mjs](../lib/session-parser.mjs) 將真實上下文壓縮請求（`kind: 'compaction'`）納入用量、估算費用與額度估算，補齊真實模型列舉並依前序生成確定性備援、排除壓縮預填充對正常解碼速度 `avgTps` 的拉低、維持單輪費用與 Token 一致，並在請求表展示 `.pt-compaction-tag` 標記與 12 語種懸停明細。
-- **全倉原子寫入加固、安全加固與代理/更新/macOS 穩定性修正**：
-  - **唯一暫存檔原子寫入（closes #144）**：新增共用 [atomic-fs.mjs](../lib/atomic-fs.mjs)（`${filePath}.${pid}.${uuid}.tmp` + `wx` 獨佔建立 + Windows 重新命名重試 + `finally` 清理），全倉 10 處設定與快取寫入統一遷移，根治多 sidecar 並行 `ENOENT`。
-  - **本機輔助頁驗證 fail-closed（closes #146）**：[sidecar-ui.mjs](../lib/sidecar-ui.mjs) 在 `token` 缺失或為空白時對 `/api/*` 一律回傳 `401`，並改用 `crypto.timingSafeEqual` 常數時間校驗。
-  - **共享代理檢查更新 Web Releases 備援（closes #151，整合 PR #153，感謝 `@BlankXP`）**：GitHub API 觸發 403/429 限流時自動備援至嚴格校驗網域、重新導向與 4KB `.sha256` 上限的 Web Releases 通道，保留同版本已快取更新日誌並全鏈路多語言化 `RATE_LIMITED` 提示。
-  - **代理自動重啟熔斷死鎖修正（closes #141）**：修正偵錯埠就緒誤清除 `lastProxyAutoRelaunchAt` 導致的死鎖，導入 30 分鐘熔斷自動衰減 TTL、修改代理或手動重啟自動清零並在設定頁透出熔斷狀態提示。
-  - **macOS Helper 誤判修正（closes #157，整合並補齊 PR #158，感謝 `@xiaozixiaobei`）**：在 `resolveMacSourceApp` 與 `resolveAntigravityExecutable` 兩處統一過濾 `Antigravity Helper.app` 與 `Contents/Frameworks` 內嵌套件。
-- **互動體驗打磨與多語言擴展**：
-  - **新增土耳其語（`tr`）支援，擴展至 12 種介面語言（整合並補齊 PR #142，感謝 `@brhnshn`）**：補齊全部 9 個外部語言包 100% 詞條對齊、土語翻譯偵測、重建含 `tr` 的日曆元件 [lib/calendar-vendor.js](../lib/calendar-vendor.js)、新增 [docs/README_TR.md](README_TR.md) 並更新全部 12 份 README 頂部語言切換列。
-  - **行內步驟與命令摘要翻譯（整合並加固 PR #143，closes #145，整合 PR #156；感謝 `@Hi-Jiajun`、`@oxibys`）**：在思維翻譯下新增預設關閉的「同步翻譯步驟與命令摘要」（`betaActivityTranslate`）子開關與批次翻譯通道（關閉零開銷、保護原文屬性、AI 並行限流），同步補齊遺漏的子智能體與 Swarm 12 語種靜態翻譯；補齊方案升級提示 12 語種翻譯並支援 `custom-i18n.json` 變更 4 秒自動熱重載；修正分支會話預設標題與規則中硬編碼中文。
-  - **浮動視窗微互動與狀態修正**：精選吸收 `PR #149`（感謝 `@zhangr930103`）兩項微互動——速度統計浮動視窗新增最近 14 次請求吞吐折線圖與懸停準星、上下文浮動視窗新增堆疊條與圖例雙向懸停高亮及本步快取雙色拆分條；帳號額度浮動視窗進度條最佳化為更俐落清晰的 6px 圓角直線進度條；概覽頁切換非自訂週期自動持久化為預設週期（closes #160）；側邊欄流光同步感知執行中的側邊對話（Side Question）與子智能體（closes #150）。
-
-### v2.17.1
-- **輸入框額度指示器支援同心雙環同時顯示 5 小時與週限額（closes #136，吸收 PR #137 思路，感謝 `@CryingCamel`）**：在「設定 -> 統計與增強 -> 額度週期」新增 `5 小時 + 週限額` 選項；採用單一統一按鈕與 `17x17` Apple 風格同心雙環 SVG（外環為 5 小時限額、內環為週限額，雙環與 `94% / 77%` 雙數各自獨立語義著色，點擊開啟唯一「帳號額度」浮動視窗，單池模型自動退化為單環，相容靜謐灰、僅顯示圖示與窄欄響應式排版）。
-- **修正開啟子智能體統計後巢狀子智能體展開按鈕消失的問題並新增懸停完整標題浮動提示（closes #132，參考 PR #134，感謝 `@PIGzyj233`）**：維持右側概覽子智能體 32px 單列緊湊版面，為巢狀父節點同行掛載 React 安全展開代理按鈕（含 `expand_more` 備援與即時子數量監聽），並為所有子智能體標題掛載複用主題浮動提示，滑鼠懸停標題向左展示完整未截斷標題。
-- **工作時輸入框流光與側邊欄執行中會話流光新增無段調速滑桿（closes #127）**：在「動效與側欄」分別為兩處流光新增 `0.25x - 2.0x` 連續調速滑桿（預設 `1.0x`，步進 `0.05x`，支援設定匯出匯入，並提供即時平滑調速且不重設 WebGL 相位與同步設定預覽）。
-- **修正應用程式內更新遇到版本變化陷入重試死循環的問題（closes #124）**：當 12 小時快取落後於最新 Release 時，後端在 `update.install` 回傳結構化 `VERSION_CHANGED` 資訊並立即重新整理 `update-check.json`；「關於」頁、右下角提醒浮卡與伴生輔助頁自動同步為最新版本，同時在安裝失敗狀態補充「重新檢查」按鈕。
-- **修正 macOS 一次直啟無回應與冷啟動自動重啟踢掉登入態的問題（closes #126，closes #128，整合 PR #129，感謝 `@statertly-pixel`）**：
-  - 過濾指向 Electron Helper（`Antigravity Helper`）的 `RECORDED_NODE` / `nodePath`，並在升級時自動修復先前產生的損壞 `.app` 啟動器（#126 / PR #129）；
-  - macOS 冷啟動自動重啟新增啟動寬限期（`missingPortPolls >= 2`），改為先優雅結束主程序並等待整個 `.app/Contents/` 程序樹（含 `Contents/Frameworks/` Helper 與 `language_server`）完全結束後再單實例拉起（自 `/usr/bin/open` 移除 `-n` 並清理 `cleanGuiEnv` 殘留環境變數）。
-- **磁碟持久化增量 DB 事件快取與大型歷史紀錄看板效能大幅最佳化（整合並加固 PR #122，感謝 `@lnb-git`）**：在 `plugin_data/agy-powertools/db-events-cache.json` 持久化以 `.db/-wal` 指紋索引的增量事件快取，避免 `dashboard` 與 `quota.observe` 每次非必要地強制全量重掃 SQLite；加固快取檔名正規表示式校驗、反序列化事件欄位結構校驗與標準化，以及顯式 `force: true` 立即落盤。
-- **新增巴西葡萄牙語（`pt-BR`）在地化支援，擴展至 11 種介面語言（整合並補齊 PR #123，感謝 `@weesrnp`）**：將 `pt-BR` 補齊至 `v2.17.1` 全部 724 條 `uiEntries` 100% 鍵位對齊、在 [lib/translator.mjs](../lib/translator.mjs) 接入葡語翻譯與跳翻偵測、重建含 `ptBR` 的日曆元件 [lib/calendar-vendor.js](../lib/calendar-vendor.js)、新增 [docs/README_PT_BR.md](README_PT_BR.md) 並於全部 11 份 README 頂部語言切換列加入 `Português (BR)`。
-
-### v2.17.0
-- **新增設定頁第 6 分組「進階功能」（實驗性 AI 能力預設全部關閉，零位元組按需延遲載入）**：
-  - **思維過程翻譯（Beta）**：預設內建免登入 **Google 翻譯**（Google Translate，`translateHtml` + `gtx` + 微軟 Edge 三級備援，複用外掛獨立代理通道，無需設定即可開箱使用），亦可切換為自訂 AI 模型串流翻譯；嚴格限定僅作用於思考過程折疊區塊，自動佔位保護程式碼區塊、行內程式碼、URL 與識別碼；支援僅顯示譯文 / 雙語對照、自動視埠延遲載入 / 手動點擊、單區塊左對齊「原文 / 譯文」即時切換、串流完成後自動合併整塊快取實現二次點開零重新載入，以及關閉開關自動清除本機 `0600` 7 天快取。
-  - **輸入框意圖預測（Beta）**：回覆完成且主輸入框為空時自動按需產生下一步續寫建議，切換至歷史空閒對話僅在主動點擊或鍵盤 `Tab` 聚焦空輸入框時按需觸發（側邊欄翻看歷史零消耗）；產生等待超過 `160ms` 會在行內輪播柔和呼吸的 10 語種俏皮提示，就緒後直接以淺灰字與極簡 `Tab` 標記替換原生佔位符（按 `Tab` 僅填入絕不自動傳送，刪回空輸入框立刻從記憶體恢復本輪建議，打字/貼上/輸入法組字/按 `Esc` 立即取消並中止在途請求，零磁碟持久化）。
-  - **多協定「自訂供應商」與統一「模型分配」**：升級底層代理通道 [proxy.mjs](../lib/proxy.mjs) 支援 POST/JSON/SSE 串流傳輸；支援獨立管理多個自訂供應商（存於獨立 `0600` 本機檔案 `ai-providers.json`，不隨設定匯出匯入），彈窗複用價格頁同款分段控制項切換 **OpenAI 相容**、**OpenAI Responses**、**Anthropic 相容**、**Gemini 相容** 四大協定，內建 API 金鑰明文/密文切換眼睛按鈕、一鍵拉取並搜尋勾選模型與連通性測試，並在下方統一為預設模型、思考翻譯與意圖預測分配模型。
-- **輸入框底欄指標靜謐化與 MD3 波浪進度條帳號額度浮動視窗（closes #115，closes #116）**：
-  - 「統計與增強」新增 **底欄指標樣式**（`語義彩色` / `靜謐灰`）與 **僅顯示圖示**（隱藏行內數字，類似 Codex 極簡底欄，點擊展開完整明細），同步覆蓋主輸入框與子智能體輸入框；「輸入框額度光環」新增 **靜謐單色** 配色選項。
-  - 新增可選 **輸入框額度指示器**（預設關閉）及獨立 **額度週期** 選擇（`自動（較低項）` / `5 小時限額` / `週限額`），追蹤目前模型所屬額度池；點擊展開全新重構的 `268px` 緊湊「帳號額度」浮動視窗，採用 **Material 3 Expressive 波浪進度條**（正弦波浪活躍軌、4px 斷口、直線底軌與終點圓點）與清晰的分組字號層級。
-- **窄視窗固定右側概覽面板（closes #114）**：在更名後的 **「動效與側欄」** 分組新增「窄視窗固定概覽面板」（預設關閉），並在概覽標題列內建原生風格單色圖釘按鈕（未固定描邊、固定後純色實心無底框）；開啟後在窄視窗下自動保持右側概覽側停不收起，同時尊重手動折疊。
-- **設定與快捷浮動視窗體驗統一打磨**：
-  - 右上角「標題列快捷概覽」與管理頁支援持久化記憶上次存取的分頁與設定子分組，關閉重開或切換會話後直接回到上次位置；
-  - 設定頁第二分組更名為 **「動效與側欄」**，並將翻譯引擎/顯示/觸發方式、底欄指標樣式、光環配色與側邊欄流光樣式等選項按鈕統一收斂為齊整的下拉選擇器；
-  - 全部新功能與 10 條載入提示完整同步 10 種介面語言，並補齊繁體中文詞表與全量自動化測試。
-
-### v2.16.14
-- **緊急修正 Windows 切號報 `process-list-unavailable` 略過憑證恢復的回歸問題（closes #120）**：重構 [relaunch-worker.mjs](../scripts/relaunch-worker.mjs) 的 `listWindowsCredentialWriters()`，不再呼叫容易在桌面多程序環境下逾時的無映像 `tasklist /FI USERNAME` 掃描；改為先執行快速全量 `tasklist /FO CSV /NH` 並放行非目標 `PID 0`（`System Idle Process`），僅在存在殘留憑證寫入程序時按具體 `IMAGENAME + USERNAME` 窄查詢並相容中文/英文無符合提示。
-- **修正 WSL2 模式下代理重啟失敗與 `not-applied` 狀態失配循環（closes #113）**：WSL2 重啟一律將 `relaunch-worker.mjs` 複製至 Windows `%TEMP%` 並切換對應工作目錄（避免 9P UNC 路徑卡頓超過 6 秒 ACK 逾時）；補齊重啟參數 `--wsl-distro=<distro>` 透傳與白名單校驗；在 [relaunch-worker.mjs](../scripts/relaunch-worker.mjs) 針對 WSL2 任務透過 `WSLENV` `/u` 單向透傳代理環境變數、`AGY_POWERTOOLS_PROXY_SPEC` 與 `GODEBUG`，關閉代理時自動清理。
-- **SSH 遠端優先探測支援 `node:sqlite` 的 Node 22.5+ 執行環境（整合 PR #117，感謝 `@dubhe`）**：在 [ssh-remote.mjs](../lib/ssh-remote.mjs) 中按版本管理器（`nvm`、`fnm`、`mise`、`asdf`、`volta`）與 `~/.antigravity-hub-server/bin/agy-node` 探測支援 `node:sqlite` 的最高版本 Node，並加固版本號區段錨定比對與 `set -e` 相容性。
-
-### v2.16.13
-- **人民幣計價改用背景靜默即時匯率（離線備援 `6.7`，介面零額外設定）**：在 [pricing.mjs](../lib/pricing.mjs) 新增 `createExchangeRateStore`，選擇人民幣顯示時背景經由 `createProxyFetcher()` 自動拉取免費公開即時匯率（主源 `open.er-api.com`、備源 `api.frankfurter.app`，24 小時本機快取，離線或異常靜默備援 `6.7`），並移除設定頁與價格頁的手動匯率輸入框與參考匯率提示。
-- **修正 Antigravity 2.35.2 回覆底部操作列未掛載「每輪底欄統計」與「... 回答分支」按鈕（closes #111）**：新增單一職責的 `findResponseActionRow()`，支援在單輪容器內向外回溯（越過 `[data-turn-content]` / `worked-for-collapsible`）並剝離單按鈕 tooltip 包裝層，依屬性、圖示字形、tooltip 關聯節點與 React fiber 分層備援辨識，同時恢復 `responseDoneCache` 快取命中。
-- **修正標題列快捷概覽浮動視窗在視窗縮窄時過早按 `64vw` 收縮的問題（closes #110，整合 PR #109，感謝 `@qimengdunjia`）**：將 `.pt-qp-pop` 寬度改為基於觸發器可用左側空間的動態 `--pt-qp-max-w`，在 `960px–1468px` 視窗下充分利用左側餘裕空間維持寬螢幕雙欄排版，並在關閉、停用或卸載時清理屬性。
-- **新增越南語（`vi`）在地化與 `docs/README_VI.md`（整合 PR #112，感謝 `@nhattuan612`）**：擴展至 10 種顯示語言，補齊 `v2.16.12`+ 全量 623 條 `uiEntries` 對齊、修正 `Worked for` / `Đã xử lý` 匹配一致性，並在全部 10 份 README 頂部接入 `Tiếng Việt` 語言切換入口。
-
-### v2.16.12
-- **全新分層設定介面與即時跨組搜尋**：將設定頁重構為 5 個頂部分段分類（一般與外觀、流光與側邊欄、統計與增強、帳號與網路、系統與維護）並配備右側即時跨組搜尋框；將 4 項從屬開關（四圓點隱藏、光環週期、點擊耗時展開工具、拖入置頂）收進對應父開關抽屜，移除 3 個在頁面內可直接切換的重複偏好列，將匯出/匯入/恢復預設整合為單列並精簡文案，「關於」與更新卡片常駐底部。
-- **側邊欄執行中會話流光新增「內發光脈衝」與「外光暈脈衝」動效**：採用 1px 極細彩邊與 3 團互質週期非同步呼吸漂移光斑、多彩配色板連續色相流動以及緊湊防裁切外光暈，統一預覽框尺寸消除切換跳動，完整適配九種語言與淺深色主題，保留「底部掃光」預設樣式。
-- **新增 macOS 一次直啟混合方案（closes #87，closes #101，整合 PR #105，感謝 `@puyialeng233-spec`）**：新增共用即時設定直啟引擎 [launch-macos.mjs](../scripts/launch-macos.mjs) 與設定頁僅限 macOS 顯示的「建立啟動圖示 / 在 Finder 中顯示 / 刪除啟動圖示 / 複製直啟指令」，按需在 `~/Applications` 產生 `LSUIElement` 輕量化 `Antigravity (Powertools).app`（自動同步原版 `.icns` 圖示與 `lsregister -f/-u` 快取重新整理，解除安裝零殘留）。
-- **新增 Token 計數單位、極簡人民幣計價與小時級時長進位**：
-  - 「統計與增強」新增 **Token 計數單位**（國際通用 `K / M / B` 現已對超過 10 億進位為 `B`，可選簡中計數 `万 / 亿` 與繁中 `萬 / 億`）；
-  - 新增 **費用顯示幣別**（美元 `$` / 人民幣 `¥`，零外部網路相依、內建參考匯率 `7.2` 並支援於抽屜內手動自訂匯率，全域聯動概覽、請求表、價格頁、會話統計與每輪底列）；
-  - 會話統計與子智能體耗時滿 1 小時自動進位為「小時 / 分 / 秒」（如 `21小時53分18秒` / `21h 53m 18s`），任務進度鐘錶滿 60 分鐘同步進位為 `h:mm:ss`。
-- **介面細節與互動最佳化**：修正點擊上下文圓環時因自動聚焦導致首個子智能體浮動提示誤彈的問題，並將子智能體浮動提示收窄至僅懸停子智能體名稱時觸發；移除右側「任務進度」圓環與標題的多餘浮動提示；移除會話統計中無用的「快取觀察」列；修正流光「停止預覽」按鈕圖示顯示為 `stop` 文字的問題。
-- **後端穩定性與安全邊界加固（選擇性整合 PR #102 / PR #103 / PR #105 / PR #106，感謝 `@puyialeng233-spec`）**：
-  - 在 `sidecar.json` 與更新器中明確寫入 `NODE_USE_ENV_PROXY: "0"` 隔離宿主環境變數干擾；
-  - Windows 重啟器支援 `language_server_windows_*.exe` / `agy.exe` 辨識與 `tasklist` 異常 fail-closed，保留自訂 `ANTIGRAVITY_USER_DATA_DIR`，憑證信箱空值 fail-closed 並將 Win32 JSON 解析升級為 `.NET JavaScriptSerializer`，補齊多帳號額度歸因保護與切號鎖；
-  - 伴生輔助頁更新狀態機新增 `submitting` 階段、單調遞增 `requestId` 與 `lastUpdateActionAt` 消除輪詢競態；
-  - [lifecycle.mjs](../lib/lifecycle.mjs) 與 [update-manager.mjs](../lib/update-manager.mjs) 補全 `realpathSync.native` 根路徑 TOCTOU 釘死與全路徑 `assertOwnedPath` 校驗。
+**問題修復**
+- **native** 適配 Antigravity 2.40.0，修正升級後外掛介面不出現、一直停在「等待 Antigravity 視窗」的問題（#573，PR #591）
 
 <details>
-<summary>檢視歷史版本（v2.16.4 - v2.16.11）</summary>
+<summary>v2.20.3 / v2.20.0</summary>
 
-### v2.16.11
-- **修正 SOCKS5 代理下伴生程序當機與重啟穩定性（#93，#64）**：移除會使 Node `fetch` 在 SOCKS5 環境下異常的 `NODE_USE_ENV_PROXY`，[pricing.mjs](../lib/pricing.mjs) 統一改走 `createProxyFetcher()`；Windows 重啟 ACK 等待延長至 6 秒並於失敗時清理 `lastRelaunchAt`，支援外部代理設定變更時自動重啟，捷徑修補改為非阻塞執行，且 4 秒除錯連接埠輪詢不再誤清 24 小時重啟熔斷狀態。
-- **徹底修正多帳號切換後串號/帳號錯位與 macOS 憑證前綴相容性（#97，#95）**：新增 `refreshHash` 去重與碰撞保護，切號重啟僅在目前使用者作用域內結束殘留 `language_server.exe`，並於退出後動態回填目標憑證及清理 `credential-user-scope`（遇提權程序或暫時性異常絕不使客戶端停在關閉狀態），補充 `fromLsAddress` 校驗與 `switchMismatch` 自癒提示；JS 與 Win32 C# 端統一解包 macOS `go-keyring-base64:` 前綴。
-- **修正 Windows `.gemini` 聯接點更新失敗與伴生輔助頁更新狀態卡死（#96，#100）**：[lifecycle.mjs](../lib/lifecycle.mjs) 僅放行 `.gemini` 根目錄 NTFS Junction/符號連結並保留子路徑安全檢查、補充跨磁區 `EXDEV` 回退，於「關於」頁透出安裝錯誤詳情；修正伴生輔助頁在更新狀態從 `installing` 回到 `idle` 後停留在「正在安裝並啟動新版本…」的問題。
-- **修正自訂字重下部分標題變細與字寬偏移**：在 [native-ui.js](../lib/native-ui.js) 建立單調遞增字重階梯 `--agy-fw-*`，同步覆寫宿主 Tailwind `--font-weight-*` 與 `body` 的 `font-variation-settings: normal`，並將面板與側邊欄監控樣式的硬編碼字重統一接入 `--agy-fw-*`（關閉自訂字重時維持原預設零變動）。
-- **修正 Node 24 Windows 下掃描二進位 `.lnk` 捷徑導致的堆積損毀當機**：將 [launcher.mjs](../lib/launcher.mjs) 的 `.lnk` 預檢由 `utf16le.toLowerCase()` 改為零配置純位元組掃描（`containsFoldedBytes`，相容 ASCII 與奇偶偏移 UTF-16LE）。
-- **放寬 `custom-i18n.json` 詞條長度上限並整合三項社群貢獻（#94，整合 PR #98 / PR #86 / PR #83，感謝 `@mutezebra`、`@Nazumeki`、`@Hi-Jiajun`）**：
-  - 將自訂詞典單筆文字上限由 400 字元提升至 2000 字元（#94）。
-  - 支援將 `file://` 連結末尾 `:line[:col]` 透傳至客戶端編輯器與 SSH 遠端視窗，並妥善處理路徑含 `#`、POSIX 真實 `:數字` 檔名與無效 `:0` 邊界（PR #98）。
-  - 設定頁統一為 12px 貼邊排版並移除重複分隔線，側邊欄執行中狀態與設定預覽升級為 6 色對稱流光並調校淺色模式羽化效果，同時即時同步 `quota` 配色（PR #86）。
-  - 精選整合 400 條九語種靜態 UI 詞條並新增 `controlOnlyLabels` 標題保護，修正繁體中文詞表；概覽面板原生 `title` 升級為作用域感知的自訂主題浮動提示（PR #83）。
+### v2.20.3
 
-### v2.16.10
-- **修正獨立代理下 HTTPS 通道被略過導致檢查更新失敗（PR #92，closes #90，感謝 `@qimengdunjia`）**：改用綁定 `tlsSocket` 的獨立 `https.Agent` 取代 `agent: false`，保留讀取回應期間的中止訊號處理並將更新相關 RPC 逾時對齊至 18 秒。
-- **修正長任務每次工具呼叫重繪輸入框底列造成的 Windows IME 閃爍（#89）**：精簡 `composerRingSig` 至底列可見欄位，並讓展開的上下文與會話統計彈窗即時讀取最新狀態。
-- **新增個人設定匯出與匯入（#88）**：支援匯出/匯入 JSON 偏好設定，自動剝離代理帳密並排除帳號憑證與本機風險開關，跨系統缺少字體時優雅回退預設。
+**問題修復**
+- **codex** 修正偵測微軟商店版 Codex 時逾時，被誤報為未安裝的問題（#568）
+- **update** 修正應用程式內更新一直提示「更新正在進行」、無法更新的問題（#475）
 
-### v2.16.9
-- **將 Windows 重啟器重構為靜態純 Node.js 腳本，消除企業防毒/EDR 誤報特徵**：改用隨包校驗的靜態 `scripts/relaunch-worker.mjs` 與明面可見的 `scripts/relaunch-antigravity.cmd`，移除重啟鏈路中的 PowerShell、動態 `.ps1`/`.lnk`、`WScript.Shell`、隱藏參數與腳本自刪；補齊純 Node `.lnk` 預檢、真實 ACK 校驗與攔截降級手動重啟提示。
-- **修正峰值速度（`peakTps`）受緩衝尾包影響而虛高的問題**：對極端短尾緩衝回應回退整包速度口徑（無縫修正既有歷史封存），並以持續流與 Tukey 上籬笆計算 `robustPeakTps`，同時保留真實高速 Flash 模型速度。
+### v2.20.2
 
-### v2.16.8
-- **輸入框拖入超過 20 MB 大檔案自動轉為原生檔案引用（#46）**：保留 Antigravity 原生 20 MB 附件限制；超限本機檔案不讀取位元組，直接透過原生 Mention 管道插入為檔案引用標籤，混合拖曳時正常保留一般附件，並隔離側邊欄與 SSH 遠端視窗。
-- **側邊欄顯示選單翻譯作用域保護（整合 PR #82，感謝 `@statertly-pixel`）**：將 `Project`、`Sort Conversations`、`Sort Projects`、`Auto Pin`、`Archived Only`、`Subtitles`、`Decorations` 限定於選單上下文內生效，避免同名會話或專案標題被誤翻。
+**問題修復**
+- **macos** 修正 macOS 安裝後所有 MCP 工具呼叫都被攔截的問題（#554，PR #562）
+- **ui** 修正開啟「隱藏輸入框語音模式按鈕」後按鈕仍然顯示的問題（#559，PR #560）
+- **subagents** 移除子智慧體側欄輸入框聚焦時出現的方形藍框（#553）
+- **launcher** 啟動提示改為說明真正原因：外掛這次沒有隨 Antigravity 一起載入，不再誤報「已升級」（#547）
+- **ssh** SSH 遠端優先使用支援統計的 Node，版本過舊時在會話統計中提示升級到 Node.js 22.13 或更新版本（#539）
+- **outline** 修正含原位編輯或回退的會話中，概覽與側欄導覽圓點錯位的問題（#561）
+- **quota** 修正取樣較多時，週額度 100% 推算值嚴重偏低的問題（#548）
+- **subagents** 外部子智慧體在上下文壓縮與工具呼叫格式出錯時的重試有了上限；MCP 宿主意外退出後，主會話仍能收到喚醒（PR #543，PR #556）
 
-### v2.16.7
-- **新增六語種原生在地化（共九種介面語言，整合法語 PR #80，感謝 `@oxibys`）**：新增法語、日語、韓語、德語、西班牙語與俄語，採模組化按需載入架構（`lib/locales/` 與 `i18n.pack` RPC），涵蓋外掛面板、原生介面、Swarm、伴生輔助頁與日曆，並同步補齊九語種說明文件。
-- **補齊側邊欄排序與篩選選單翻譯（#79）**：補上 `Sort Conversations`、`Sort Projects`、`Auto Pin`、`Archived Only`、`Subtitles`、`Decorations` 與選單內 `Project` 詞條。
-- **徹底修正 Windows 11 重啟後 Windows Terminal 殘留與關窗連帶退出客戶端（#61 後續，感謝 `@poneisme`）**：透過無視窗 CUI `-LaunchOnly` 子程序搭配 `Start-Process` 徹底切斷 ConPTY 控制碼繼承與控制台附著，同時維持殺毒軟體相容性。
+### v2.20.1
 
-### v2.16.6
-- **修正側邊欄執行中會話開啟流光後無法點擊的問題**：移除覆蓋原生側邊欄列子元素 `position` 的樣式規則，恢復整列 `<a href>` 連結與懸停操作按鈕的正常點擊。
-- **最佳化側邊欄底部流光層級與邊緣漸隱**：將 `pointer-events: none` 的流光層提升至懸停操作列上方（`z-index: 20`），消除右側圖示背景區塊對光暈的生硬裁切；新增左右兩端漸隱遮罩（`.agy-sb-fade`），使流光進出底邊更加平滑。
+**問題修復**
+- **settings** 修正啟動時讀取設定失敗後，設定被預設值覆蓋、重新啟動後遭還原的問題，並修正平均速度可能高於峰值速度的問題（#534）
+- **translate** 自訂 AI 翻譯不再把步驟與命令摘要當成指令回答；思考過程翻譯為空時不再記為成功；較晚載入的思考區塊與側欄提問（`/btw`）也會自動翻譯（#523，#524，#525，#508）
+- **perf** 修正開啟新會話標題自動翻譯時偶發背景高 CPU 佔用的問題（#491）
+- **update** 應用程式內更新中斷後可自行恢復，並在更新後確認新版本已實際生效（#477）
+- **edit** 修正原位編輯歷史訊息時 Enter 與 Esc 偶爾失效、輸入框停留在歷史訊息中的問題（PR #538）
+- **sidebar** 修正 Antigravity 2.39 按專案分組時標題重複顯示專案名稱，以及監控清單右鍵子選單提前關閉的問題（#537，PR #484）
+- **ui** 修正會話目錄圓點懸停提示錯位，以及關閉介面開關後仍殘留圓環與標題變更的問題（#530，PR #533，PR #502）
+- **i18n** 翻譯 Antigravity 2.39 的系統右鍵選單，並補齊繁體中文首頁殘留的簡體文字（PR #486，#497）
+- **subagents** 修正外部子智能體完成後主會話收不到喚醒、主程式異常結束後卡在「進行中」、續問權限未依目前會話生效的問題，並辨識 DeepSeek V4 的 1M 上下文（#540，#496，#479，PR #483）
+- **progress** 修正右側概覽並行工具計時不準與重複徽章的問題（PR #513）
+- **wsl** 修正 WSL2 下將 appendWindowsPath 設為 false 時一直提示重新啟動 Antigravity 的問題（#518）
+- **macos** 修正路徑包含中文或空格時檔案複製失敗的問題（#507）
+- **accounts** 切換帳號失敗時顯示更具體的原因，Antigravity 2.39 啟動掛接或額度重新整理失敗時可自行恢復（PR #482，#478）
 
-### v2.16.5
-- **修正週額度與歷史統計偏差（#63）**：
-  - `lib/quota.mjs`：攔截歸零或回退掃描寫入異常檢查點，並於本機歷史回退時保留已測進度。
-  - `lib/dashboard.mjs`：依請求所屬配額池（Gemini / Claude / Argon）獨立比對各自週重置週期的上下界，避免多池重置時間不同造成跨週期多算。
-  - `lib/analytics.mjs`：新增依設定檔隔離的原子請求封存（保留 90 天、最多 20,000 筆），清理舊 `.db` 檔案後週統計不再驟降。
-- **介面精簡與原生設定補齊翻譯**：
-  - 移除輸入框上下文視窗圓環、子智能體圓環與速度統計按鈕上的冗餘懸停提示（保留 `aria-label`），避免展開彈窗時遮擋內容。
-  - 精簡概覽「費用」卡片與模型統計表頭：移除冗長懸停提示、估算口徑副標題與表頭虛線，僅保留總費用與單次均價。
-  - 補齊 5 處 Antigravity 2.35.2 原生設定詞條（`Search shortcuts...`、`Settings for conversations outside of projects`、`Hide breakdown`、`Notification settings`、`Automatic check for updates`）與輸入框 `placeholder` 還原。
-- **社群 PR 合併與精進**：
-  - **本機字體與字重選擇（PR #78，感謝 `@awei84`）**：採用單列原生下拉選單選擇本機字體與字重，透過 OpenType `name` 表與內建對照自動顯示中文字體名稱並支援中英文混合搜尋；僅顯示所選字體實際具備的字重（不支援時灰顯停用），並排除圖示字體與終端機。
-  - **側邊欄執行中底部流光與「進行中」置頂監控分組（PR #76，感謝 `@whitzard0421`）**：皆預設關閉；流光採用純 CSS 底部由左至右柔光滑動與 1px 微光邊線（零 WebGL 佔用，遵循減少動態效果偏好），「進行中」分組沿用原生側邊欄排版。
-  - **拖曳資料夾到側邊欄建立專案（PR #73，感謝 `@niuanhua-ydy`）**：支援將本機資料夾直接拖放至側邊欄建立專案，包含目錄與符號連結檢查及 SSH 遠端視窗隔離。
-  - **每輪回覆底部統計（PR #65，感謝 `@wwwsideexiecom-boop`）**：預設關閉；開啟後於回覆底部與懸停明細顯示模型、快取命中率、輸入/輸出 Token 與當輪估算費用。
+### v2.20.0
 
-### v2.16.4
-- **修正 Windows 重啟閃現黑框與程序工作階段繼承（#61）**：重啟腳本改用 `ProcessStartInfo`（`UseShellExecute = $false`、`CreateNoWindow = $true`）啟動 `Antigravity.exe`，避免新執行個體繼承 PowerShell 主控台工作階段。
-- **修正 macOS 大型 OAuth 憑證寫入超限並避免密文進入命令列（#75）**：當 `/usr/bin/security -i` 的十六進位指令接近 4096 位元組上限時，改以 `/usr/bin/osascript -l JavaScript` 透過標準輸入呼叫 `Security.framework`（`SecItemUpdate` / `SecItemAdd` 並設定 `/usr/bin/security` 存取控制清單），任意大小憑證均不會出現在 `argv` 中。
-- **降低長會話輪詢的解析與傳輸開銷（#62）**：伴生程序依檔案指紋（含 `task.md`）、完整執行狀態、費率與設定快取解析結果，前端攜帶 `knownRev` 且狀態未變動時直接回傳 `{ unchanged: true, stateRev }`，並由前端依 `phaseStartedAtMs` 本機推進階段計時。
-- **修正 macOS 冷啟動自動重啟冷卻殘留與並行競態（#64）**、**修正原位編輯快速鍵與草稿復原（#70）**、**消除切換會話時備用目錄閃爍（#74）**，以及**支援自訂翻譯字典 `custom-i18n.json`、補齊 2.35 斜線指令說明並依作業系統語系初始化預設語言（#68、#69）**。
-- **社群 PR 合併**：SSH 遠端視窗早期啟動復原（PR #67，感謝 `@qimengdunjia`）、合併 Antigravity CLI 統計與 Argon 獨立額度池（PR #71，感謝 `@zhangyu-ch`）、管理頁頂列與篩選列捲動吸頂（PR #72，感謝 `@niuanhua-ydy`）。
+**新功能**
+- **穩定版合併** 合併 `v2.20.0-beta.1` 至 `beta.23` 全部特性：Antigravity 2.39.0 相容與額度同步、本機 Claude Code CLI 子智慧體與原生自動喚醒（#437）、外部 Antigravity ACP 用戶端自動探索與帳號額度歸屬、輸入框 Git 分支列、離線 Office 與本機 HTML 預覽、多主題自訂樣式管理、WebDAV 非敏感設定同步、輸入框提示詞增強、週限額 7 天節奏刻度、模型路由變體對照、帳號隱私遮罩（PR #433）與社群伴生外掛目錄（新增 Agent Commander ACP Bridge，PR #466）
+- **i18n** 新增「翻譯 Antigravity 原生介面」獨立開關，關閉後維持原生介面為英文，僅將所選語言套用於 Powertools 自身介面（#470，PR #471）
+- **ui** 新增工作時輸入框流光邊框粗細設定（PR #445）
+- **subagents** 外部子智慧體結果透傳即時上下文占用資訊（PR #426）
+
+**問題修復**
+- **perf** 降低長對話串流輸出時的介面翻譯開銷；原生介面設為英文或關閉翻譯時暫停背景監聽（#452）
+- **update** 修復 Windows 中文等非 ASCII 使用者路徑更新失敗（#454，PR #456）及就地備份重新命名偶發占用報錯的問題（#461）
+- **subagents** 修復直連 API 推理模型壓縮上下文時觸發長度截斷失敗的問題（#472，PR #473）
+- **sidebar** 固定側欄「進行中」分組順序，修復「保留已讀」偶發漏項問題（PR #450）
+- **ui** 對齊意圖預測 `[Tab]` 標籤與重新整理圖示基線（PR #451），統一工作階段統計浮窗「實際模型」行字級，並改進含 Markdown 回覆時的上下文比對（#458）
+- **sidecar** 狀態日誌補齊時間戳（#453）；停用外掛時不再自動改寫啟動器，並為自動切號補充官方 FAQ 風險說明（#444）
+- **ssh** 遠端免密認證失敗時延長重試間隔至 5 分鐘並提供更明確的金鑰設定提示（#463）
 
 </details>
 
-檢視完整歷史版本請見 [README.md](../README.md#更新日志)。
+<details>
+<summary>檢視 v2.20.0 測試版記錄（v2.20.0-beta.1 - v2.20.0-beta.23）</summary>
+
+- **v2.20.0-beta.22 - beta.23**：適配 Antigravity 2.39.0 相容與額度同步；補齊 v2.38+ 起始頁 13 語翻譯（#443）；新增隱藏輸入框語音模式按鈕開關（#447）；修復新建釘選對話標題未自動翻譯（#420、#449）。
+- **v2.20.0-beta.20 - beta.21**：子智慧體接入官方原生自動喚醒（#437）與預設鎖定模型/檔位（#422）；外部 Antigravity ACP 自動探索合併統計與帳號額度歸屬；新增帳號隱私遮罩（PR #433）與更新限流回退（#430）；最佳化介面效能、檔案定位與 macOS 切號重啟（#427、#432、#442）。
+- **v2.20.0-beta.16 - beta.19**：新增單對話上下文切換（#417）、伴生子智慧體轉接器協定（#406）、Orca ACP 來源（PR #413）、模型統計路由變體對照（#392、PR #402）與意圖預測行內重新整理按鈕（PR #404）；加固 Windows 更新器與免 TUN 代理（#399、PR #418），最佳化側欄樣式、SSH 流量與原生分支選單 13 語區分（#398、#416）。
+- **v2.20.0-beta.15**：Windows 線上更新改為靜態批次檔搭配回退機制以減少防毒誤報（#382、#396）；修復 Windows 目錄佔用解除安裝與「開啟方式」呼叫 Electron 編輯器失效（#394）；最佳化側邊欄標題翻譯閒置 CPU（#388）、大體積統計分塊傳輸（#387）與窄螢幕大綱懸停提示（#390）；新增快捷切換倒數計時、隱藏 Claude / GPT 額度條（#393）及 13 語路由變體觀測（PR #391）。
+- **v2.20.0-beta.14**：新安裝預設關閉階段回報、並行檢索與上下文目標上限；新增本機 Claude Code CLI 子智慧體（PR #372）、輸入框 Git 分支列（PR #380）、T3 Code ACP 用量統計（PR #335）、離線額度快照與消耗曲線（#375）、伴生擴充目錄、複製路徑與匯出 Markdown；補齊 Antigravity v2.37/v2.38 13 語翻譯並修復符號連結回滾與大檔貼上（#336、PR #343、#367、#373）。
+- **v2.20.0-beta.13**：新增 WebDAV 第一階段非敏感設定同步（基於 PR #331）、統一多欄模型與思考等級選擇器、可選安全預檢用量統計（#332）、自訂標題翻譯提示詞（PR #329）與首頁問候語 13 語在地化（PR #333）；適配 Antigravity v2.38.0 側邊欄結構並新增 Sidecar 復原按鈕（#338、#341、#351、#360）。
+- **v2.20.0-beta.12**：改進 Windows 熱更新程序脫離機制並增加異常中斷自動回滾（#319）；最佳化 Windows 帳號憑證非同步讀取（#318）與 SSH 增量同步流量（#324）；概覽新增可選的本機 Codex 額度徽章（#316）；側邊欄監控分組支援原生字號、保留已讀與 `/btw` 縮排顯示（#315、#317、#321）；內建 `pixel-mascots` 自訂主題預設（#322）。
+- **v2.20.0-beta.11**：加固多帳號身分校驗與 macOS 退出後安全切號（PR #300）；側邊欄監控分組接入原生右鍵選單（PR #302）；外部 Codex 子智能體支援圖片參數與臨時模式（#307）；改進長對話意圖預測（#306）與標題翻譯（#304）。
+- **v2.20.0-beta.10**：修正深色模式下內建 CSS 主題出現亮色色塊的問題（#298）；多帳號檢視統一對齊即時登入電子郵件並標註憑證漂移（PR #296）；新增唯讀串流斷流識別與 90 秒靜默提示（#297）；修正 Linux X11 無邊框視窗浮層裁切（PR #236）。
+- **v2.20.0-beta.9**：週限額新增本機 7 天勻速節奏參考刻度（#285）；新增會話一鍵匯出 Markdown（#282）；提示詞增強支援自訂快速鍵錄製（#292）；外部 Codex 子智能體支援速度檔位選擇（PR #295）；窄螢幕保活原生對話大綱（#280）。
+- **v2.20.0-beta.8**：升級輸入框上下文拆解與會話統計浮動視窗（子項摺疊、首字延遲分位、重試摘要，#264）；概覽新增專案/模型聯動篩選、一鍵下鑽請求頁與雙卡分布檢視（#275）。
+- **v2.20.0-beta.7**：步驟摘要翻譯拆分為獨立開關（#271）；最佳化翻譯快取與懸停原文對照（#266 - #270）；最佳化代理連線池與大檔案貼上（1-32 MiB，PR #265）；改進統計資料非同步快取與多分頁 `/btw` 追蹤。
+- **v2.20.0-beta.6**：修正本機視窗在 Office 預覽、本機 HTML 預覽與提示詞增強中的遠端誤判（PR #251）；自動切號支援選擇觸發額度分組（#250）；輸入框額度光環補充淺色背景軌道（#254）。
+- **v2.20.0-beta.5**：最佳化 Office 預覽大表格與文件解析效能（#245）；引入增量日誌解析、首字延遲分位統計與多裝置家庭群組共用額度池選項（#234、#237、PR #239）；修正 Windows 直啟與子智能體穩定性問題。
+- **v2.20.0-beta.4**：子智能體模型選擇升級為三欄思考等級選擇器（#228）；新增內建瀏覽器本機 HTML 預覽（#233）、速度浮動視窗快取命中率曲線（PR #230）、翻譯獨立目標語言（PR #221）與 macOS 動畫幀率上限（PR #226）。
+- **v2.20.0-beta.3**：從檔案管理員貼上超過 20 MB 本機檔案自動轉原生引用（PR #211）；新增思考塊預設展開、MCP 工具卡片自動收起（#218）與側邊欄標題建立日期前綴（PR #216）。
+- **v2.20.0-beta.2**：請求統計區分 `App` 與 `CLI` 來源（#208）；新增帳號加入手動授權碼備援入口（#195）；新增輸入框提示詞增強（PR #196）與離線 Office 文件預覽（PR #164）。
+- **v2.20.0-beta.1**：推出多主題自訂 CSS 管理器，內建預設、暖紙書卷與莫蘭迪礦物三套預設，支援獨立 `.css` 檔案與還原預設。
+
+</details>
+
+<details>
+<summary>檢視歷史穩定版本（v2.10.0 - v2.19.5）</summary>
+
+- **v2.19.3 - v2.19.5**：新增泰語至 13 種介面語言並支援 16 種全球幣別即時匯率（PR #232）；收緊背景額度輪詢原則（#231）；修正 Windows PowerShell 受限模式安裝與熱更新校驗（#210、PR #213）；最佳化子智能體非同步派發與未定價模型統計（#182、#183）。
+- **v2.19.0 - v2.19.2**：新增穩定版 / 測試版更新管道切換、自訂樣式編輯器（#184）、新會話標題自動翻譯（PR #175）、依專案用量分布、Linux SSH 遠端多帳號切換（#170）、側邊欄「進行中」置頂監控分組與 Windows 桌面直啟捷徑（#168）。
+- **v2.18.0**：推出外部子智能體（Powertools），透過官方 MCP 將本機程式碼庫任務委派給本機 OpenAI Codex 或自訂供應商模型，支援停靠側邊欄與全螢幕工作區。
+- **v2.17.0 - v2.17.3**：新增思考過程翻譯、輸入框意圖預測與四協定自訂供應商；新增多裝置用量同步、代理自動偵測、長文字貼上轉附件、雙環額度指示器、3D 任務狀態球及上下文壓縮計價。
+- **v2.15.0 - v2.16.14**：重構分層設定頁與跨組搜尋；合併 `agy` CLI 用量；新增工作時輸入框流光、側邊欄執行流光、標題列快捷浮動視窗、原生搜尋全文檢索、檔案右鍵動態「開啟方式 >」及法/日/韓/德/西/俄/越/葡/土多語言支援。
+- **v2.10.0 - v2.14.3**：適配 Antigravity 2.32 - 2.35，陸續加入多帳號切換、免 TUN 代理、SSH 遠端統計、WSL2 支援、應用內校驗更新、會話分支與原位編輯。
+
+</details>
 
 ---
 
-## 授權與連結
+## 授權條款與連結
 
-- **開源授權**：[MIT License](../LICENSE)（日期範圍日曆互動改編自 HextaUI，基於 `react-day-picker` 與 `date-fns`，授權聲明見 [lib/vendor/NOTICE.txt](../lib/vendor/NOTICE.txt)）
+- **開源授權**：[MIT License](../LICENSE)
 - **問題回報**：[GitHub Issues](https://github.com/WhiteBr1ck/agy-powertools/issues)（提交時請附上作業系統、Antigravity 版本與外掛版本）
-- **社群連結**：[LINUX DO](https://linux.do/)
+- **友情連結**：[LINUX DO](https://linux.do/) - 新的理想型社群

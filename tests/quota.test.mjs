@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createQuotaTracker } from '../lib/quota.mjs';
+import vm from 'node:vm';
+import { createQuotaTracker, weeklyPaceSummary } from '../lib/quota.mjs';
+import { nativeSource } from '../lib/native-host.mjs';
 
 const BASE = 1_796_300_000_000;
 const MINUTE = 60_000;
@@ -114,6 +116,63 @@ test('upward jitter preserves all checkpoint slots and contributes to the live e
   assert.ok(Math.abs(estimate.estimateUsd - (32 * 2.6) / (0.9375 - 0.7109375)) < 1e-9);
 });
 
+test('weekly estimates use all observed usage after more than 16 checkpoints (#548)', t => {
+  const { observe, sample } = fixture(t);
+  const requests = [];
+  const fractionAtWindowStart = 0.44627655;
+  const finalFraction = 0.3127251;
+  let estimate;
+
+  // Match the reported totals at both ends of the retained checkpoint window.
+  // Input and cache token counts reproduce the reported costs at the fixture rates.
+  const phases = [
+    { samples: 3, batch: 300, start: 1, end: fractionAtWindowStart, tokens: 156_083_398, input: 19_628_289 },
+    { samples: 15, batch: 10, start: fractionAtWindowStart, end: finalFraction, tokens: 23_478_202, input: 4_946_089 }
+  ];
+  let now = BASE;
+  for (const { samples, batch, start, end, tokens, input } of phases) {
+    const share = (total, index) => Math.floor(total * index / (samples * batch));
+    for (let i = 1; i <= samples; i++, now += MINUTE) {
+      for (let index = (i - 1) * batch; index < i * batch; index++) {
+        const inputTokens = share(input, index + 1) - share(input, index);
+        const cacheReadTokens = share(tokens - input, index + 1) - share(tokens - input, index);
+        requests.push({ ...request(now - 10_000), inputTokens, cacheReadTokens, outputTokens: 0 });
+      }
+      estimate = observe(i === samples ? end : start + (end - start) * i / samples, requests, now);
+    }
+  }
+
+  const record = sample();
+  assert.equal(record.hasRemoteGap, undefined);
+  assert.equal(record.checkpoints.length, 16);
+  assert.equal(record.checkpoints[0].fraction, fractionAtWindowStart);
+  assert.equal(record.checkpoints[0].observedTokens, 156_083_398);
+  assert.ok(Math.abs(record.checkpoints[0].observedCost - 66.5476) < 1e-6);
+  const consumedFraction = 1 - finalFraction;
+  assert.deepEqual(
+    [Math.round(estimate.estimateTokens), Number(estimate.estimateUsd.toFixed(2))],
+    [Math.round(179_561_600 / consumedFraction), Number((80.1462 / consumedFraction).toFixed(2))]
+  );
+  assert.equal(estimate.observedRequests, 1_050);
+  assert.ok(Math.abs(estimate.observedCostUsd - 80.1462) < 1e-6);
+});
+
+test('a remote gap cannot yield an estimate below observed usage at the consumed fraction', t => {
+  const { observe, sample } = fixture(t);
+  const prefix = [10_000, 20_000, 30_000].map(offset => ({
+    ...request(BASE - offset), inputTokens: 10_000_000
+  }));
+  observe(0.875, prefix);
+  observe(0.8125, prefix, BASE + MINUTE);
+
+  const recent = [10_000, 20_000, 30_000].map(offset => request(BASE + MINUTE + offset));
+  const estimate = observe(0.75, [...prefix, ...recent], BASE + 2 * MINUTE);
+  assert.equal(sample().hasRemoteGap, true);
+  assert.equal(estimate.observedRequests, 3);
+  assert.equal(estimate.estimateTokens, null);
+  assert.equal(estimate.estimateUsd, null);
+});
+
 test('a gap after an uncheckpointed rise can still recover delayed peer usage', t => {
   const { observe, sample } = fixture(t);
   const requests = [request(BASE - 10_000)];
@@ -201,9 +260,9 @@ test('delayed peer requests fill an unexplained mid-cycle drop after tracker rel
   assert.equal(sample().hasRemoteGap, undefined);
   assert.equal(sample().remoteGapLocked, undefined);
   assert.deepEqual(sample().checkpoints.map(cp => cp.observedRequests), [3, 6]);
-  assert.equal(recovered.observedRequests, 3);
-  assert.ok(Math.abs(recovered.estimateUsd - 124.8) < 1e-9);
-  assert.equal(recovered.estimateTokens, 50_400_000);
+  assert.equal(recovered.observedRequests, 6);
+  assert.ok(Math.abs(recovered.estimateUsd - 83.2) < 1e-9);
+  assert.equal(recovered.estimateTokens, 33_600_000);
 });
 
 test('successive zero-request checkpoints can recover once both receive delayed peer usage', t => {
@@ -266,7 +325,8 @@ test('the gap locks only when the checkpoint needed to explain it is evicted', t
   assert.equal(sample().hasRemoteGap, true);
   assert.equal(sample().remoteGapLocked, true);
   assert.equal(estimate.observedRequests, 15);
-  assert.ok(Math.abs(estimate.estimateUsd - 83.2) < 1e-9);
+  assert.equal(estimate.estimateUsd, null);
+  assert.equal(estimate.estimateTokens, null);
 });
 
 test('sharedQuotaPool pools multi-email and unattributed SSH peer requests while default false isolates by email (#237)', t => {
@@ -311,9 +371,9 @@ test('sharedQuotaPool pools multi-email and unattributed SSH peer requests while
     { sharedQuotaPool: true }
   );
   for (const est of recovered.estimates) {
-    assert.equal(est.observedRequests, 3);
-    assert.ok(Math.abs(est.estimateUsd - 124.8) < 1e-9);
-    assert.equal(est.estimateTokens, 50_400_000);
+    assert.equal(est.observedRequests, 6);
+    assert.ok(Math.abs(est.estimateUsd - 83.2) < 1e-9);
+    assert.equal(est.estimateTokens, 33_600_000);
   }
   const recoveredSamples = JSON.parse(readFileSync(join(isolatedDir, 'quota-samples.json'), 'utf8'));
   assert.equal(recoveredSamples.every(s => s.hasRemoteGap === undefined), true);
@@ -340,10 +400,10 @@ test('sharedQuotaPool pools multi-email and unattributed SSH peer requests while
     { sharedQuotaPool: true, resolveAccountEmail: req => req.accountEmail || '' }
   );
   for (const est of secondPooled.estimates) {
-    assert.equal(est.observedRequests, 3);
-    assert.ok(Math.abs(est.observedCostUsd - 7.8) < 1e-9);
-    assert.ok(Math.abs(est.estimateUsd - 124.8) < 1e-9);
-    assert.equal(est.estimateTokens, 50_400_000);
+    assert.equal(est.observedRequests, 6);
+    assert.ok(Math.abs(est.observedCostUsd - 15.6) < 1e-9);
+    assert.ok(Math.abs(est.estimateUsd - 83.2) < 1e-9);
+    assert.equal(est.estimateTokens, 33_600_000);
   }
   const pooledSamples = JSON.parse(readFileSync(join(pooledDir, 'quota-samples.json'), 'utf8'));
   assert.equal(pooledSamples.every(s => s.hasRemoteGap === undefined), true);
@@ -362,4 +422,146 @@ test('sharedQuotaPool pools multi-email and unattributed SSH peer requests while
     assert.ok(Math.abs(est.observedCostUsd - 7.8) < 1e-9);
     assert.ok(Math.abs(est.estimateUsd - (7.8 / 0.1875)) < 1e-9);
   }
+});
+
+test('weeklyPaceSummary computes local 7-day linear pace across untouched, early, steady, surplus, fast, final-day, and invalid states (#285)', () => {
+  const DAY = 86_400_000;
+  const HOUR = 3_600_000;
+  const now = Date.parse('2026-12-02T12:00:00Z');
+
+  // 1. Non-weekly, missing/expired reset, invalid fraction, or untouched dummy reset -> null
+  assert.equal(weeklyPaceSummary(null, now), null);
+  assert.equal(weeklyPaceSummary({ bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.5, resetTimeMs: now + 2 * HOUR }, now), null);
+  assert.equal(weeklyPaceSummary({ bucketId: 'gemini-weekly', isWeekly: false, remainingFraction: 0.5, resetTimeMs: now + 3 * DAY }, now), null);
+  assert.equal(weeklyPaceSummary({ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.5, resetTimeMs: null }, now), null);
+  assert.equal(weeklyPaceSummary({ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.5, resetTimeMs: now - 1000 }, now), null);
+  assert.equal(weeklyPaceSummary({ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.5, resetTimeMs: now }, now), null);
+  assert.equal(weeklyPaceSummary({ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: -0.1, resetTimeMs: now + 3 * DAY }, now), null);
+  assert.equal(weeklyPaceSummary({ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 1.1, resetTimeMs: now + 3 * DAY }, now), null);
+  assert.equal(weeklyPaceSummary({ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 1, resetTimeMs: now + 7 * DAY, description: '' }, now), null);
+
+  // 2. Untouched (100% / >= 0.999) with valid future reset -> status 'untouched', no projection
+  const untouched = weeklyPaceSummary({ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 1, resetTimeMs: now + 6 * DAY }, now);
+  assert.ok(untouched);
+  assert.equal(untouched.status, 'untouched');
+  assert.equal(untouched.projectedDaysLeft, null);
+  assert.equal(untouched.willLastUntilReset, false);
+
+  // 3. Early (< 6h elapsed) -> status 'early', projectedDaysLeft suppressed even with heavy early spend
+  const early = weeklyPaceSummary({ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.82, resetTimeMs: now + 7 * DAY - 3 * HOUR }, now);
+  assert.ok(early);
+  assert.equal(early.status, 'early');
+  assert.equal(early.dayIndex, 1);
+  assert.equal(early.totalCycleDays, 7);
+  assert.equal(early.projectedDaysLeft, null);
+  assert.equal(early.isFinalDay, false);
+
+  // 4. Steady (Day 4/7: 3.5d elapsed, 3.5d left -> expected 50%, actual 48% -> delta -2%)
+  const steady = weeklyPaceSummary({ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.48, resetTimeMs: now + 3.5 * DAY }, now);
+  assert.ok(steady);
+  assert.equal(steady.status, 'steady');
+  assert.equal(steady.dayIndex, 4);
+  assert.ok(Math.abs(steady.expectedRemainingFraction - 0.5) < 1e-9);
+  assert.ok(Math.abs(steady.deltaFraction - (-0.02)) < 1e-9);
+  assert.ok(Math.abs(steady.dailyBudgetFraction - (0.48 / 3.5)) < 1e-9);
+  assert.equal(steady.isFinalDay, false);
+  // used 0.52 in 3.5d -> rate 0.14857/d -> projected 3.23d (< 3.5d)
+  assert.ok(Math.abs(steady.projectedDaysLeft - (0.48 / (0.52 / 3.5))) < 1e-9);
+  assert.equal(steady.willLastUntilReset, false);
+
+  // 5. Surplus (>= +5%, including exact floating-point boundary 0.35 - 0.30)
+  const surplus = weeklyPaceSummary({ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.42, resetTimeMs: now + 2 * DAY }, now);
+  assert.equal(surplus.status, 'surplus');
+  assert.equal(surplus.dayIndex, 6);
+  assert.ok(Math.abs(surplus.expectedRemainingFraction - 2 / 7) < 1e-9);
+  assert.ok(surplus.deltaFraction >= 0.05);
+  assert.ok(Math.abs(surplus.dailyBudgetFraction - 0.21) < 1e-9);
+  assert.equal(surplus.willLastUntilReset, true);
+
+  const surplusBoundary = weeklyPaceSummary({
+    bucketId: 'gemini-weekly',
+    window: 'weekly',
+    remainingFraction: 0.35,
+    cycleStartMs: now - 7 * DAY,
+    resetTimeMs: now + 3 * DAY
+  }, now);
+  // 10d cycle, 3d remaining -> expected 0.30, actual 0.35 -> delta 0.35 - 0.30 = 0.04999999999999999 -> still 'surplus'!
+  assert.equal(surplusBoundary.status, 'surplus');
+
+  // 6. Fast (<= -10%, including exact floating-point boundary 0.60 - 0.70)
+  const fast = weeklyPaceSummary({ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.30, resetTimeMs: now + 5 * DAY }, now);
+  assert.equal(fast.status, 'fast');
+  assert.equal(fast.dayIndex, 3);
+  assert.ok(fast.deltaFraction <= -0.10);
+  assert.ok(Math.abs(fast.dailyBudgetFraction - 0.06) < 1e-9);
+  assert.ok(Math.abs(fast.projectedDaysLeft - (0.30 / (0.70 / 2))) < 1e-9);
+  assert.equal(fast.willLastUntilReset, false);
+
+  const fastBoundary = weeklyPaceSummary({
+    bucketId: 'gemini-weekly',
+    window: 'weekly',
+    remainingFraction: 0.60,
+    cycleStartMs: now - 3 * DAY,
+    resetTimeMs: now + 7 * DAY
+  }, now);
+  // 10d cycle, 7d remaining -> expected 0.70, actual 0.60 -> delta 0.60 - 0.70 = -0.09999999999999998 -> still 'fast'!
+  assert.equal(fastBoundary.status, 'fast');
+
+  // 7. Final day (< 24h remaining): avoids >100%/day inflation, sets isFinalDay=true & dailyBudgetFraction=remainingFraction
+  const finalDay = weeklyPaceSummary({ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.65, resetTimeMs: now + 6 * HOUR }, now);
+  assert.equal(finalDay.isFinalDay, true);
+  assert.equal(finalDay.dayIndex, 7);
+  assert.equal(finalDay.dailyBudgetFraction, 0.65);
+  assert.equal(finalDay.status, 'surplus');
+  assert.equal(finalDay.willLastUntilReset, true);
+
+  // 8. Low usage (< 2% used) suppresses projectedDaysLeft; tiny >= 2% usage caps projectedDaysLeft at 99
+  const lowUse = weeklyPaceSummary({ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.99, resetTimeMs: now + 4 * DAY }, now);
+  assert.equal(lowUse.projectedDaysLeft, null);
+  const capped = weeklyPaceSummary({ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.98, resetTimeMs: now + 2 * DAY }, now);
+  assert.equal(capped.projectedDaysLeft, 99);
+  assert.equal(capped.willLastUntilReset, true);
+
+  // 9. nativeSource exposes globalThis.__agyQuota.weeklyPaceSummary cleanly
+  const bundle = nativeSource('https://127.0.0.1:5200', []);
+  assert.doesNotThrow(() => new vm.Script(bundle));
+  assert.match(bundle, /globalThis\.__agyQuota=\{weeklyPaceSummary\}/);
+});
+test('Issue #617: idle quota.observe polls skip rewriting quota-samples.json and quota-snapshots.json while material changes and flush persist immediately', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-quota-idle-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const tracker = createQuotaTracker(dir);
+  const samplesPath = join(dir, 'quota-samples.json');
+  const snapshotsPath = join(dir, 'quota-snapshots.json');
+  const base = Date.now();
+  const reset = base + 5 * 3_600_000;
+  const groups = [{ displayName: 'Gemini', buckets: [{ bucketId: 'gemini-5h', remainingFraction: 0.85, resetTimeMs: reset }] }];
+  const reqs = [request(base - 60_000)];
+
+  // First observation writes initial files.
+  tracker.observe(groups, reqs, RATES, base, EMAIL);
+  const firstSamplesMtime = statSync(samplesPath).mtimeMs;
+  const firstSnapshotsMtime = statSync(snapshotsPath).mtimeMs;
+
+  // Repeated idle polls over 4 minutes with unchanged fraction & requests must not rewrite either file.
+  for (let step = 1; step <= 4; step++) {
+    await new Promise(r => setTimeout(r, 15));
+    tracker.observe(groups, reqs, RATES, base + step * 60_000, EMAIL);
+    assert.equal(statSync(samplesPath).mtimeMs, firstSamplesMtime, `quota-samples.json rewritten on idle poll ${step}`);
+    assert.equal(statSync(snapshotsPath).mtimeMs, firstSnapshotsMtime, `quota-snapshots.json rewritten on idle poll ${step}`);
+  }
+
+  // Explicit flush on shutdown persists pending idle timestamp updates once, then becomes a no-op.
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(tracker.flush(base + 240_000), true);
+  const flushedSamplesMtime = statSync(samplesPath).mtimeMs;
+  assert.notEqual(flushedSamplesMtime, firstSamplesMtime);
+  assert.equal(tracker.flush(base + 240_000), false);
+
+  // Material fraction change writes immediately.
+  await new Promise(r => setTimeout(r, 15));
+  const droppedGroups = [{ displayName: 'Gemini', buckets: [{ bucketId: 'gemini-5h', remainingFraction: 0.75, resetTimeMs: reset }] }];
+  tracker.observe(droppedGroups, [...reqs, request(base + 250_000)], RATES, base + 260_000, EMAIL);
+  assert.notEqual(statSync(samplesPath).mtimeMs, flushedSamplesMtime);
+  assert.notEqual(statSync(snapshotsPath).mtimeMs, firstSnapshotsMtime);
 });

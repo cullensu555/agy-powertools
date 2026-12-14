@@ -362,6 +362,7 @@ test('nativeSource injects __agyFxRate and startNativeIntegration refreshes and 
     stop = startNativeIntegration({
       portFile,
       dataDir,
+      home: dir,
       fxStore,
       wsl: false,
       onStatus() {},
@@ -370,6 +371,7 @@ test('nativeSource injects __agyFxRate and startNativeIntegration refreshes and 
       connect: async () => {
         const listeners = new Set();
         const replies = [];
+        const chunks = new Map();
         const client = {
           listeners,
           replies,
@@ -383,6 +385,27 @@ test('nativeSource injects __agyFxRate and startNativeIntegration refreshes and 
               const expr = String(params.expression || '');
               evaluatedExprs.push(expr);
               if (expr.includes('navigator.userAgent')) return { result: { value: { ua: 'Antigravity/2.35.2', isHub: true, sshKind: '', sshHost: '', title: target.title } } };
+              if (expr.includes('globalThis.__agyPowertoolsReceiveChunk')) {
+                const match = expr.match(/globalThis\.__agyPowertoolsReceiveChunk\?\.\((\d+),(-?\d+),(\d+),([\s\S]+)\)$/);
+                if (match) {
+                  const id = Number(match[1]);
+                  const idx = Number(match[2]);
+                  const total = Number(match[3]);
+                  if (idx < 0 || total <= 0) {
+                    chunks.delete(id);
+                  } else {
+                    const part = JSON.parse(match[4]);
+                    const buf = chunks.get(id) || Array(total).fill('');
+                    buf[idx] = part;
+                    chunks.set(id, buf);
+                    if (idx === total - 1) {
+                      replies.push({ id, payload: JSON.parse(buf.join('')) });
+                      chunks.delete(id);
+                    }
+                  }
+                }
+                return { result: { value: 'ok' } };
+              }
               if (expr.includes('globalThis.__agyPowertoolsReceive')) {
                 const match = expr.match(/globalThis\.__agyPowertoolsReceive\?\.\((\d+),([\s\S]+)\)$/);
                 if (match) replies.push({ id: Number(match[1]), payload: JSON.parse(match[2]) });

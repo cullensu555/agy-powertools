@@ -16,3 +16,6 @@ docs/issue-*.md
 /gateway/target/
 /gateway/bin/
 /gateway/.agyhub/
+
+# 测试运行时产生的临时目录（测试未清理时会残留在仓库根）
+/.agy-test-*/

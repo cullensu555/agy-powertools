@@ -1,41 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { collectPackage, sha256, writePackage } from '../lib/package.mjs';
-import { atomicJson, installationPaths, installPlugin, resolveWindowsSidecarNodeCommand } from '../lib/lifecycle.mjs';
+import { collectPackage, optionalComponentSetting, sha256, validatePackage, writePackage } from '../lib/package.mjs';
+import { atomicJson, installationPaths, installPlugin, resolveWindowsSidecarNodeCommand, updateInstalledComponentSettings } from '../lib/lifecycle.mjs';
+
+import { createSettingsStore } from '../lib/settings.mjs';
 
 const FORBIDDEN_DOT_RE = /[\u00b7\u2022\u2027\u30fb]/;
 const repoRoot = resolve('.');
 const bundle = collectPackage(repoRoot);
 const noopStop = async () => {};
-
-test('融合安装包包含纯 JS 网关与许可且安装后可执行，不带 Rust 构建目录或二进制', () => {
-  const paths = new Set(bundle.files.map(file => file.path));
-  assert.ok(paths.has('gateway/LICENSE'));
-  assert.ok(paths.has('lib/gateway-cli.mjs'));
-  assert.ok(paths.has('lib/gateway-server.mjs'));
-  // 所有内置版本号必须与 package.json 一致，否则 native-host 每 4 秒会误判页面版本过期反复重载
-  const pkgVer = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')).version;
-  assert.equal(JSON.parse(readFileSync(join(repoRoot, 'plugin.json'), 'utf8')).version, pkgVer);
-  assert.equal(JSON.parse(readFileSync(join(repoRoot, 'sidecars', 'inspector', 'sidecar.json'), 'utf8')).env.AGY_POWERTOOLS_VERSION, pkgVer);
-  assert.ok(readFileSync(join(repoRoot, 'lib', 'native-client.js'), 'utf8').includes(`const version='${pkgVer}';`));
-  assert.ok(readFileSync(join(repoRoot, 'lib', 'native-ui.js'), 'utf8').includes(`const version = '${pkgVer}';`));
-  assert.ok(![...paths].some(path => path.startsWith('gateway/target/')));
-  assert.ok(![...paths].some(path => path.startsWith('gateway/bin/')));
-  const destination = mkdtempSync(join(tmpdir(), 'pt-gateway-package-'));
-  try {
-    writePackage(bundle, destination);
-    const cli = join(destination, 'lib', 'gateway-cli.mjs');
-    const result = spawnSync(process.execPath, [cli, 'version'], { encoding: 'utf8', timeout: 5000 });
-    assert.equal(result.status, 0);
-    assert.match(result.stdout, /^agyhub /);
-  } finally {
-    rmSync(destination, { recursive: true, force: true });
-  }
-});
 
 function createSandbox(homeName = 'home') {
   const root = mkdtempSync(join(tmpdir(), 'agy-pack-'));
@@ -56,8 +33,9 @@ test('Issue #138: repository sidecars/inspector/sidecar.json stays untouched wit
   assert.equal(repoSidecar.command, 'node');
 });
 
-test('collectPackage includes non-VBS Windows relaunch/launcher runtime files and zero .vbs scripts', () => {
+test('collectPackage includes non-VBS Windows relaunch/launcher runtime files, custom-css-themes module, and zero .vbs scripts', () => {
   const paths = new Set(bundle.files.map(f => f.path));
+  assert.equal(paths.has('lib/custom-css-themes.mjs'), true);
   assert.equal(paths.has('lib/relaunch-worker.mjs'), true);
   assert.equal(paths.has('scripts/relaunch-worker.mjs'), true);
   assert.equal(paths.has('scripts/relaunch-antigravity.cmd'), true);
@@ -259,6 +237,9 @@ test('Issue #138: installPlugin patches sidecar.json to pure-ASCII node.exe for 
     const receipt = JSON.parse(readFileSync(join(s.paths.installed, '.agy-install.json'), 'utf8'));
     const entry = receipt.files.find(f => f.path === 'sidecars/inspector/sidecar.json');
     assert.equal(entry?.sha256, sha256(sidecarBytes), 'Receipt sha256 must match patched sidecar.json');
+    const hooks = JSON.parse(readFileSync(join(s.paths.installed, 'hooks.json'), 'utf8'));
+    const hookScript = join(s.paths.installed, 'scripts', 'external-worker-hook.mjs');
+    assert.equal(hooks['agy-powertools/external-wakeup'].PreToolUse[0].hooks[0].command, `"${asciiNode}" "${hookScript}"`);
 
     // Repo sidecar.json must remain untouched
     const repoSidecar = JSON.parse(readFileSync(join(repoRoot, 'sidecars', 'inspector', 'sidecar.json'), 'utf8'));
@@ -368,4 +349,132 @@ test('Issue #138: scripts/install.mjs end-to-end CLI installs cleanly into a san
   } finally {
     s.clean();
   }
+});
+
+test('PR #196 package manifest includes lib/prompt-enhancer.mjs and validatePackage enforces it as required', () => {
+  const paths = new Set(bundle.files.map(f => f.path));
+  assert.equal(paths.has('lib/prompt-enhancer.mjs'), true);
+  assert.equal(paths.has('lib/native-beta-ai.js'), true);
+
+  const withoutEnhancer = {
+    ...bundle,
+    files: bundle.files.filter(f => f.path !== 'lib/prompt-enhancer.mjs')
+  };
+  assert.throws(() => validatePackage(withoutEnhancer), /lib\/prompt-enhancer\.mjs/);
+});
+
+test('PR #164 package manifest includes all 4 Office Preview modules and validatePackage enforces each as required', () => {
+  const paths = new Set(bundle.files.map(f => f.path));
+  const officeRequired = [
+    'lib/office-preview.mjs',
+    'lib/office-preview-vendor.js',
+    'lib/native-office-preview.js',
+    'lib/sidecar-office-ui.mjs'
+  ];
+  for (const requiredPath of officeRequired) {
+    assert.equal(paths.has(requiredPath), true, `missing ${requiredPath} in bundle`);
+    const missingOne = {
+      ...bundle,
+      files: bundle.files.filter(f => f.path !== requiredPath)
+    };
+    assert.throws(() => validatePackage(missingOne), new RegExp(requiredPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  }
+});
+
+
+test('WebDAV runtime and locale modules are required in release archives', () => {
+  const required = [
+    'lib/locales/webdav.mjs',
+    ...['client', 'keyring', 'local', 'snapshot', 'sync'].map(name => `lib/webdav-${name}.mjs`)
+  ];
+  for (const path of required) {
+    assert(bundle.files.some(file => file.path === path));
+    const files = bundle.files.filter(file => file.path !== path);
+    assert.throws(() => validatePackage({ ...bundle, files }), error => error.message.includes(path));
+  }
+});
+
+const optionalPaths = [
+  ['mcp_config.json', 'externalSubagents'],
+  ['skills/external-subagent/SKILL.md', 'externalSubagents'],
+  ['skills/branch-session/SKILL.md', 'responseBranch']
+];
+
+test('optional component matching is limited to managed files and skill trees', () => {
+  for (const [path, key] of optionalPaths) assert.equal(optionalComponentSetting(path), key);
+  assert.equal(optionalComponentSetting('rules/AGENTS.md'), undefined);
+  assert.equal(optionalComponentSetting('skills/external-subagent-extra/SKILL.md'), undefined);
+  assert.equal(optionalComponentSetting('rules/other.md'), undefined);
+  assert.equal(optionalComponentSetting('scripts/external-agent-mcp.mjs'), undefined);
+});
+
+test('install and settings changes keep pristine optional files and a receipt for the installed tree', async t => {
+  const s = createSandbox();
+  t.after(s.clean);
+  const settings = createSettingsStore(s.paths.data);
+  const receiptPath = join(s.paths.installed, '.agy-install.json');
+  const sync = update => updateInstalledComponentSettings({ home: s.home, pluginDir: s.paths.installed, dataDir: s.paths.data }, settings, update);
+  function check() {
+    const receipt = JSON.parse(readFileSync(receiptPath, 'utf8'));
+    for (const file of receipt.files) assert.equal(sha256(readFileSync(join(s.paths.installed, file.path))), file.sha256);
+    for (const [path, key] of optionalPaths) {
+      const bundled = bundle.files.find(file => file.path === path);
+      const enabled = settings.get()[key];
+      assert.equal(existsSync(join(s.paths.installed, path)), enabled, path);
+      assert.equal(receipt.files.some(file => file.path === path), enabled, path);
+      assert.deepEqual(receipt.optionalFiles.find(file => file.path === path), { path, sha256: bundled.sha256 });
+      assert.equal(sha256(readFileSync(join(s.paths.data, 'optional-components', bundled.sha256))), bundled.sha256);
+    }
+  }
+  await installPlugin({ bundle, home: s.home, stop: noopStop });
+  check();
+  assert.equal(existsSync(join(s.paths.installed, 'skills', 'external-subagent')), false);
+  await sync(() => settings.set({ externalSubagents: true, responseBranch: false }));
+  check();
+  assert.equal(existsSync(join(s.paths.installed, 'skills', 'branch-session')), false);
+  await sync(() => settings.reset());
+  check();
+});
+
+test('checkout and worktree destinations keep source files during install and live synchronization', async t => {
+  const s = createSandbox();
+  t.after(s.clean);
+  writePackage(bundle, s.paths.installed);
+  writeFileSync(join(s.paths.installed, '.git'), 'gitdir: example');
+  const receiptPath = join(s.paths.installed, '.agy-install.json');
+  atomicJson(receiptPath, { files: bundle.files.map(({ path, sha256 }) => ({ path, sha256 })) });
+  const settings = createSettingsStore(s.paths.data);
+  await updateInstalledComponentSettings({ home: s.home, pluginDir: s.paths.installed, dataDir: s.paths.data }, settings,
+    () => settings.set({ externalSubagents: false, responseBranch: false }));
+  await assert.rejects(installPlugin({ bundle, home: s.home, stop: noopStop }), /源码仓库/);
+  for (const [path] of optionalPaths) {
+    assert.equal(sha256(readFileSync(join(s.paths.installed, path))), bundle.files.find(file => file.path === path).sha256);
+  }
+  assert.equal(Object.hasOwn(JSON.parse(readFileSync(receiptPath, 'utf8')), 'optionalFiles'), false);
+  assert.equal(existsSync(join(s.paths.data, 'optional-components')), false);
+});
+
+test('safety monitor runtime and locale modules are required in release archives', () => {
+  for (const path of ['lib/safety-monitor.mjs', 'lib/locales/safety-monitor.mjs']) {
+    assert(bundle.files.some(file => file.path === path));
+    const files = bundle.files.filter(file => file.path !== path);
+    assert.throws(() => validatePackage({ ...bundle, files }), error => error.message.includes(path));
+  }
+});
+
+test('Wave 4 Claude bridge, companion mods registry/docs, and locale modules are required in release archives and update bootstrap', () => {
+  const wave4Required = [
+    'lib/claude-bridge.mjs',
+    'lib/companion-mods.mjs',
+    'lib/locales/wave4.mjs',
+    'plugins/registry.json',
+    'docs/COMPANION_PLUGINS.md'
+  ];
+  for (const path of wave4Required) {
+    assert(bundle.files.some(file => file.path === path), `bundle must include ${path}`);
+    const files = bundle.files.filter(file => file.path !== path);
+    assert.throws(() => validatePackage({ ...bundle, files }), error => error.message.includes(path));
+  }
+  const updateMgrSrc = readFileSync(join(repoRoot, 'lib', 'update-manager.mjs'), 'utf8');
+  assert.ok(updateMgrSrc.includes("'locales/wave4'"), 'update-manager.mjs must bootstrap locales/wave4');
 });

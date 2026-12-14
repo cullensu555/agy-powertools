@@ -14,9 +14,33 @@ test('progress distinguishes active, failed, stopped and stopping states even wh
  assert.ok(render('canceling').includes('Stopping'));assert.ok(render('stopped').includes('Stopped'));
 });
 
-test('progress integrates live phase into header, renders connected activity trail with step durations, and omits filler captions', () => {
-  const renderProgress = progress => {
-    const R = { createElement: (type, props, ...children) => ({ type, props: props || {}, children }), useSyncExternalStore: (_, snapshot) => snapshot() };
+test('progress integrates live phase into header, collapses activity trail by default and formats step durations when expanded', () => {
+  const findByTestId = (node, id) => {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) {
+      for (const c of node) { const hit = findByTestId(c, id); if (hit) return hit; }
+      return null;
+    }
+    if (node.props?.['data-testid'] === id) return node;
+    return findByTestId(node.children, id);
+  };
+  const collectText = node => {
+    if (typeof node === 'string') return node;
+    if (Array.isArray(node)) return node.map(collectText).join(' ');
+    return node && typeof node === 'object' ? collectText(node.children) : '';
+  };
+  const renderProgress = (progress, { expandTrail = false } = {}) => {
+    const states = [];
+    let idx = 0;
+    const R = {
+      createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+      useState: init => {
+        const i = idx++;
+        if (!(i in states)) states[i] = typeof init === 'function' ? init() : init;
+        return [states[i], next => { states[i] = typeof next === 'function' ? next(states[i]) : next; }];
+      },
+      useSyncExternalStore: (_, snapshot) => snapshot()
+    };
     const context = vm.createContext({ React: R, dq: 'icon', document: { createElement: () => ({ dataset: {}, remove() {} }), head: { append() {} } } });
     vm.runInContext(readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8'), context);
     const panels = context.__agyPanels({
@@ -26,15 +50,19 @@ test('progress integrates live phase into header, renders connected activity tra
       subscribe: () => () => {},
       revision: () => 0
     });
-    return panels.Progress();
-  };
-  const collectText = node => {
-    if (typeof node === 'string') return node;
-    if (Array.isArray(node)) return node.map(collectText).join(' ');
-    return node && typeof node === 'object' ? collectText(node.children) : '';
+    idx = 0;
+    let tree = panels.Progress();
+    if (expandTrail) {
+      const toggle = findByTestId(tree, 'agy-progress-tools-toggle');
+      assert.ok(toggle);
+      toggle.props.onClick();
+      idx = 0;
+      tree = panels.Progress();
+    }
+    return tree;
   };
 
-  const runningTree = renderProgress({
+  const runningProgress = {
     status: 'running',
     phase: 'tool',
     phaseDetail: 'run_command',
@@ -44,7 +72,10 @@ test('progress integrates live phase into header, renders connected activity tra
       { id: 'c1', label: 'Read config.json', groupKey: 'reads', status: 'complete', durationMs: 420 },
       { id: 'c2', label: 'Run npm test', groupKey: 'commands', status: 'running', durationMs: null }
     ]
-  });
+  };
+  const collapsedRunningTree = renderProgress(runningProgress);
+  assert.equal(findByTestId(collapsedRunningTree, 'agy-progress-activity'), null);
+  const runningTree = renderProgress(runningProgress, { expandTrail: true });
   const runningText = collectText(runningTree);
   assert.ok(runningText.includes('正在执行：run_command'));
   assert.ok(runningText.includes('0.4s'));
@@ -63,13 +94,14 @@ test('progress integrates live phase into header, renders connected activity tra
   assert.ok(!doneText.includes('本轮已结束'));
   assert.ok(!doneText.includes('最近活动'));
   assert.ok(doneText.includes('0:25'));
+  assert.equal(findByTestId(doneTree, 'agy-progress-activity'), null);
 
   const longTree = renderProgress({
     status: 'complete',
     toolCount: 3,
     elapsedMs: 3725000,
     recentActivity: [{ id: 'c3', label: 'Long build', groupKey: 'commands', status: 'complete', durationMs: 3725000 }]
-  });
+  }, { expandTrail: true });
   const longText = collectText(longTree);
   assert.ok(longText.includes('1:02:05'));
   assert.ok(longText.includes('1h 2m 5s'));
@@ -127,7 +159,8 @@ test('progress supports native-style collapsing with compact status badge and pe
   const toggle = findByTestId(expanded, 'agy-progress-toggle');
   assert.ok(toggle);
   assert.equal(toggle.props['aria-expanded'], true);
-  assert.ok(collectText(expanded).includes('Read app.js'));
+  assert.ok(collectText(expanded).includes('工具调用 5'));
+  assert.equal(findByTestId(expanded, 'agy-progress-activity'), null);
 
   toggle.props.onClick();
   assert.equal(storage.get('agy-powertools:ov-open:progress'), '0');
@@ -139,6 +172,7 @@ test('progress supports native-style collapsing with compact status badge and pe
   const collapsedText = collectText(collapsed);
   assert.ok(collapsedText.includes('任务进度'));
   assert.ok(collapsedText.includes('已完成 1:05'));
+  assert.ok(!collapsedText.includes('工具调用 5'));
   assert.ok(!collapsedText.includes('Read app.js'));
   assert.equal(collapsedText.includes('\u00b7'), false);
 });
@@ -540,4 +574,161 @@ test('ProgressOrb resets hover tilt targets when transitioning to complete so RA
   }
   assert.equal(rafQueue.size, 0, `ProgressOrb RAF must stop after completing while hovered (ran ${steps} frames)`);
   for (const e of effects) e?.cleanup?.();
+});
+
+test('Overview Progress collapses recent tool trail by default even when no checklist tasks exist', () => {
+  const states = [];
+  let idx = 0;
+  const R = {
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+    useState: init => {
+      const i = idx++;
+      if (!(i in states)) states[i] = typeof init === 'function' ? init() : init;
+      return [states[i], next => { states[i] = typeof next === 'function' ? next(states[i]) : next; }];
+    },
+    useEffect: () => {},
+    useRef: v => ({ current: v }),
+    useSyncExternalStore: (_, snapshot) => snapshot()
+  };
+  const ctx = vm.createContext({
+    React: R,
+    dq: 'icon',
+    document: { createElement: () => ({ dataset: {}, remove() {} }), head: { append() {} } }
+  });
+  vm.runInContext(readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8'), ctx);
+  const panels = ctx.__agyPanels({
+    t: v => v,
+    options: () => ({ progress: true, progressOrb: true, language: 'zh-CN' }),
+    state: () => ({
+      conversationId: 'conv-no-tasks',
+      progress: {
+        status: 'complete',
+        tasks: [],
+        toolCount: 33,
+        elapsedMs: 485000,
+        recentActivity: [
+          { id: 't1', label: 'update_focus', status: 'complete', durationMs: 100 },
+          { id: 't2', label: 'native-sidebar-monitor.js', status: 'complete', durationMs: 100 }
+        ]
+      }
+    }),
+    subscribe: () => () => {},
+    revision: () => 0
+  });
+
+  const expand = node => {
+    if (!node || typeof node !== 'object') return node;
+    if (Array.isArray(node)) return node.map(expand);
+    if (typeof node.type === 'function') return expand(node.type({ ...(node.props || {}), children: node.children }));
+    return { ...node, children: Array.isArray(node.children) ? node.children.map(expand) : node.children };
+  };
+  const findByTestId = (node, id) => {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) {
+      for (const c of node) { const hit = findByTestId(c, id); if (hit) return hit; }
+      return null;
+    }
+    if (node.props?.['data-testid'] === id) return node;
+    return findByTestId(node.children, id);
+  };
+  const collectText = node => typeof node === 'string' ? node : Array.isArray(node) ? node.map(collectText).join(' ') : (node && typeof node === 'object' ? collectText(node.children) : '');
+
+  idx = 0;
+  const collapsedTree = expand(panels.Progress());
+  assert.ok(findByTestId(collapsedTree, 'agy-progress-orb'));
+  assert.equal(findByTestId(collapsedTree, 'agy-progress-activity'), null);
+  const toggle = findByTestId(collapsedTree, 'agy-progress-tools-toggle');
+  assert.ok(toggle);
+  assert.equal(toggle.props['aria-expanded'], false);
+  assert.ok(collectText(toggle).includes('工具调用 33'));
+
+  toggle.props.onClick();
+  idx = 0;
+  const expandedTree = expand(panels.Progress());
+  const expandedToggle = findByTestId(expandedTree, 'agy-progress-tools-toggle');
+  assert.equal(expandedToggle.props['aria-expanded'], true);
+  const trail = findByTestId(expandedTree, 'agy-progress-activity');
+  assert.ok(trail);
+  assert.ok(collectText(trail).includes('update_focus'));
+  assert.ok(collectText(trail).includes('native-sidebar-monitor.js'));
+});
+
+test('Progress omits duplicate toolCount badge when expanded without checklist and shows live update_focus subtitle', () => {
+  const expand = node => {
+    if (!node || typeof node !== 'object') return node;
+    if (Array.isArray(node)) return node.map(expand);
+    if (typeof node.type === 'function') return expand(node.type({ ...(node.props || {}), children: node.children }));
+    return { ...node, children: Array.isArray(node.children) ? node.children.map(expand) : node.children };
+  };
+  const findNode = (node, pred) => {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) {
+      for (const c of node) { const hit = findNode(c, pred); if (hit) return hit; }
+      return null;
+    }
+    if (pred(node)) return node;
+    return findNode(node.children, pred);
+  };
+  const collectText = node => typeof node === 'string' ? node : Array.isArray(node) ? node.map(collectText).join(' ') : (node && typeof node === 'object' ? collectText(node.children) : '');
+  const renderProgress = progress => {
+    const R = { createElement: (type, props, ...children) => ({ type, props: props || {}, children }), useSyncExternalStore: (_, snapshot) => snapshot() };
+    const ctx = vm.createContext({ React: R, dq: 'icon', document: { createElement: () => ({ dataset: {}, remove() {} }), head: { append() {} } } });
+    vm.runInContext(readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8'), ctx);
+    const panels = ctx.__agyPanels({
+      t: v => v,
+      options: () => ({ progress: true, language: 'zh-CN' }),
+      state: () => ({ conversationId: 'conv-badge-focus', progress }),
+      subscribe: () => () => {},
+      revision: () => 0
+    });
+    return expand(panels.Progress());
+  };
+
+  // Expanded with no checklist: header badge must NOT duplicate toolCount, while live focus shows in subtitle
+  const noTasksTree = renderProgress({
+    status: 'running',
+    phase: 'tool',
+    phaseDetail: 'run_command',
+    focus: 'Inspecting powertools progress pipeline',
+    toolCount: 42,
+    tasks: [],
+    recentActivity: [{ id: 'a1', label: 'run_command', status: 'running', durationMs: null }]
+  });
+  const headerToggle = findNode(noTasksTree, n => n.props?.['data-testid'] === 'agy-progress-toggle');
+  assert.equal(findNode(headerToggle, n => n.props?.className === 'pt-ov-badge'), null);
+  assert.ok(collectText(findNode(noTasksTree, n => n.props?.['data-testid'] === 'agy-progress-tools-toggle')).includes('工具调用 42'));
+  const sub = findNode(noTasksTree, n => n.props?.className === 'pt-progress-sub');
+  assert.ok(sub);
+  assert.equal(collectText(sub), 'Inspecting powertools progress pipeline');
+
+  // A finished checklist from the previous turn must not suppress this turn's focus.
+  const staleTree = renderProgress({
+    status: 'running', phase: 'thinking', focus: 'Reviewing the new change',
+    stale: true, tasks: [{ title: 'Previous plan', status: 'complete' }]
+  });
+  assert.equal(collectText(findNode(staleTree, n => n.props?.className === 'pt-progress-sub')), 'Reviewing the new change');
+  assert.ok(!collectText(staleTree).includes('Previous plan'));
+
+  // Completed turn hides focus subtitle and keeps "已完成" headline
+  const doneTree = renderProgress({
+    status: 'complete',
+    focus: 'Inspecting powertools progress pipeline',
+    toolCount: 42,
+    tasks: []
+  });
+  assert.equal(findNode(doneTree, n => n.props?.className === 'pt-progress-sub'), null);
+  assert.equal(collectText(findNode(doneTree, n => n.props?.className === 'pt-progress-title')), '已完成');
+
+  // Expanded with checklist still displays done/total badge
+  const withTasksTree = renderProgress({
+    status: 'running',
+    phase: 'tool',
+    phaseDetail: 'run_command',
+    toolCount: 42,
+    tasks: [{ title: 'Step 1', status: 'complete' }, { title: 'Step 2', status: 'running' }]
+  });
+  const withTasksToggle = findNode(withTasksTree, n => n.props?.['data-testid'] === 'agy-progress-toggle');
+  const badge = findNode(withTasksToggle, n => n.props?.className === 'pt-ov-badge');
+  assert.ok(badge);
+  assert.equal(collectText(badge), '1/2');
 });

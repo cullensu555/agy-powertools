@@ -3,6 +3,72 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
+test('quota adapter preserves Redux cache age and rejects failed entries and forced cache-only reads', async () => {
+  const groups = [{ displayName: 'Gemini Models', buckets: [] }];
+  const timestamp = 1_795_600_000_000;
+  let entry = { status: 'fulfilled', fulfilledTimeStamp: timestamp, data: { groups } };
+  const store = { getState: () => ({ modelQuotaApi: { queries: { all: entry } } }), dispatch() {} };
+  const element = { '__reactFiber$fixture': { tag: 10, memoizedProps: { value: { store } } } };
+  const context = vm.createContext({ document: { querySelector: () => element } });
+  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
+  const adapter = context.__agyNativeAdapter;
+
+  const cached = await adapter.retrieveUserQuotaSummary();
+  assert.equal(cached.response.groups, groups);
+  assert.equal(cached.cached, true);
+  assert.equal(cached.fetchedAt, timestamp);
+  await assert.rejects(adapter.retrieveUserQuotaSummary({ forceRefresh: true }), /live quota service is unavailable/);
+
+  entry = { data: { groups } };
+  assert.equal((await adapter.retrieveUserQuotaSummary()).fetchedAt, null);
+  for (const failedEntry of [
+    { data: { groups, readFailed: true } },
+    { data: { groups }, readFailed: true },
+    { data: { groups }, status: 'rejected' },
+    { data: { groups }, error: { message: 'Previous quota read failed' } }
+  ]) {
+    entry = { ...failedEntry, fulfilledTimeStamp: timestamp };
+    for (const forceRefresh of [false, true]) {
+      await assert.rejects(adapter.retrieveUserQuotaSummary({ forceRefresh }), /quota cache read failed/);
+    }
+  }
+});
+
+test('sidebar title prefixes use the creation date and known project without updating the title', () => {
+  const createdTime = { seconds: new Date(2026, 11, 1, 12).getTime() / 1000 };
+  const state = {
+    projects: { projects: { 'sample-project': { name: 'Example project' } } },
+    trajectorySummaries: { summaries: {
+      a: { createdTime, annotations: { title: 'Write release notes' }, trajectoryMetadata: { projectId: 'sample-project' } },
+      b: { createdTime, summary: 'Check docs', trajectoryMetadata: { workspaceFolderAbsoluteUri: 'file:///example/Docs%20project' } },
+      c: { createdTime, summary: 'Review tests' },
+      d: { createdTime, summary: '12-01 Example project｜Already formatted' },
+      e: { createdTime, summary: 'Example project｜Retitle examples', trajectoryMetadata: { projectId: 'sample-project' } },
+      f: { lastModifiedTime: createdTime, summary: 'Missing creation date' },
+      g: { createdTime, summary: 'Not requested' }
+    } }
+  };
+  const store = { getState: () => state, dispatch: () => assert.fail('Display formatting must not write to the store') };
+  const element = { '__reactFiber$fixture': { tag: 10, memoizedProps: { value: { store } } } };
+  const context = vm.createContext({ document: { querySelector: () => element } });
+  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
+  const adapter = context.__agyNativeAdapter;
+  assert.equal(typeof adapter.sidebarTitlePrefixes, 'function');
+  assert.equal(typeof adapter.switchAccountLoginToAuthCode, 'function');
+  assert.equal(typeof adapter.workspaceUri, 'function');
+  assert.equal(typeof adapter.workspaceUris, 'function');
+  assert.equal(typeof adapter.readComposerDraft, 'function');
+  const prefixes = adapter.sidebarTitlePrefixes(['a', 'b', 'c', 'd', 'e', 'f']);
+  assert.deepEqual(JSON.parse(JSON.stringify(Object.fromEntries(prefixes))), {
+    a: { date: '12-01', project: 'Example project' },
+    b: { date: '12-01', project: 'Docs project' },
+    c: { date: '12-01', project: '' },
+    e: { date: '12-01', project: '' }
+  });
+  assert.equal(state.trajectorySummaries.summaries.a.annotations.title, 'Write release notes');
+  assert.deepEqual(Object.fromEntries(adapter.sidebarTitlePrefixes(null)), {});
+});
+
 test('execution snapshot reads native lifecycle only for the requested conversation',()=>{
   let snapshot={conversationId:'current',status:2,turns:[{startStepIndex:7}],executorMetadata:{terminationReason:0}};
   const value={cascadeContext:{state:{agentStateProvider:{getState:()=>snapshot}}}};
@@ -413,7 +479,7 @@ test('message editing rewinds conversation only and preserves attachment and ref
   const message = { cascadeId: 'source', metadata: { index: 4 }, step: { items: [{ chunk: { case: 'text', value: 'before' } }, scope, { chunk: { case: 'text', value: 'after' } }], media, artifactComments: [{ comment: 'keep' }] } };
   const value = { stepHandler: { async revertToIndex(...args) { calls.push(['revert', ...args]); } }, async sendMessage(payload) { calls.push(['send', payload]); } };
   const context = vm.createContext({ document: { querySelector() {} }, HU: metadata => metadata.index });
-  const element = { '__reactFiber$fixture': { tag: 0, memoizedProps: message, return: { tag: 10, type: {}, memoizedProps: { value }, return: { tag: 10, type: {}, memoizedProps: { value: { get: k => k === 'conversationView' ? { conversationOnlyRevertEnabled: true } : undefined, featureNames: ['conversationView'] } }, return: null } } } };
+  const element = { '__reactFiber$fixture': { tag: 0, memoizedProps: message, return: { tag: 10, type: {}, memoizedProps: { value }, return: null } } };
   vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
   await context.__agyNativeAdapter.editAndResend(element, 'replacement');
   assert.deepEqual(JSON.parse(JSON.stringify(calls[0])), ['revert', 'source', 3, { conversationOnly: true }]);
@@ -498,7 +564,7 @@ test('composer-driven message editing loads rich quotes and media into Lexical, 
           tag: 10, type: {}, memoizedProps: { value: { inputBoxRef: { current: box }, getLexicalEditor: () => editor } },
           return: {
             tag: 10, type: {}, memoizedProps: { value: optimistic },
-            return: { tag: 10, type: {}, memoizedProps: { value: service }, return: { tag: 10, type: {}, memoizedProps: { value: { get: k => k === 'conversationView' ? { conversationOnlyRevertEnabled: true } : undefined, featureNames: ['conversationView'] } }, return: null } }
+            return: { tag: 10, type: {}, memoizedProps: { value: service }, return: null }
           }
         }
       }
@@ -597,7 +663,7 @@ test('suspendEdit preserves edited text and media across session switch without 
           tag: 10, type: {}, memoizedProps: { value: { stepHandler } },
           return: {
             tag: 10, type: {}, memoizedProps: { value: { inputBoxRef: { current: box }, getLexicalEditor: () => editor } },
-            return: { tag: 10, type: {}, memoizedProps: { value: service }, return: { tag: 10, type: {}, memoizedProps: { value: { get: k => k === 'conversationView' ? { conversationOnlyRevertEnabled: true } : undefined, featureNames: ['conversationView'] } }, return: null } }
+            return: { tag: 10, type: {}, memoizedProps: { value: service }, return: null }
           }
         }
       }
@@ -647,6 +713,334 @@ test('suspendEdit preserves edited text and media across session switch without 
   assert.equal(dom2.inputBox.parentNode, dom2.bottomDock);
   assert.deepEqual(JSON.parse(JSON.stringify(editorState2.parsed)), { root: { text: 'normal-draft' } });
   assert.deepEqual(JSON.parse(JSON.stringify(attachments2)), [{ uri: 'normal.png' }]);
+});
+
+test('Issue #326 gates edit entry, attachment hydration, resume, and every busy submit path', async () => {
+  const calls = [];
+  const feedback = [];
+  const waitMessage = /Wait for the current turn to finish/;
+  let status = 2, waitingSteps = [], releaseFetch;
+  const document = { querySelector: () => null, querySelectorAll: () => mounted, createElement: makeNode };
+  const context = vm.createContext({
+    document, location: { pathname: '/c/other-conversation' },
+    HU: metadata => metadata.index,
+    LN: items => JSON.stringify(items), IJ: (_, json) => makeState(JSON.parse(json)),
+    fetch: () => new Promise(resolve => { releaseFetch = resolve; }),
+    I: { CascadeConfigSchema: {} }, tc: (_, v) => structuredClone(v), Wb: (_, v) => v
+  });
+  const makeState = items => ({ toJSON: () => items, items });
+  const makeText = value => [{ chunk: { case: 'text', value } }];
+  function makeNode() {
+    return {
+      dataset: {}, isConnected: true, children: [], listeners: new Map(), parentNode: null,
+      append(...nodes) { for (const node of nodes) this.insertBefore(node, null); },
+      insertBefore(node, ref) {
+        node.remove();
+        const index = this.children.indexOf(ref);
+        this.children.splice(index < 0 ? this.children.length : index, 0, node);
+        node.parentNode = this;
+      },
+      prepend(node) { this.insertBefore(node, this.children[0]); },
+      addEventListener(type, handler) { this.listeners.set(type, handler); },
+      remove() {
+        if (this.parentNode) this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1);
+        this.parentNode = null;
+      }
+    };
+  }
+  const cascadeId = 'conv-326';
+  const service = {
+    forkConversation() {},
+    async cancelCascadeInvocation() { calls.push('cancel'); },
+    async sendUserCascadeMessage() { calls.push('fallback'); if (failure === 'fallback') throw new Error(failure); }
+  };
+  let failure;
+  const stepHandler = {
+    resolveArtifactUrl: uri => uri,
+    async revertToIndex() { calls.push('revert'); if (failure === 'revert') throw new Error(failure); }
+  };
+  function mountComposer(id, draft, media) {
+    const dock = makeNode(), input = makeNode(), element = makeNode();
+    dock.append(input);
+    const editor = {
+      getEditorState: () => draft,
+      setEditorState: next => { draft = next; }
+    };
+    const box = {
+      lexicalRef: { current: editor }, getMediaAttachments: () => media,
+      setMediaAttachments: next => { media = next; }
+    };
+    const values = [
+      { stepHandler, async sendMessage() { calls.push('send'); if (failure === 'send') throw new Error(failure); } },
+      { cascadeId: id, inputBoxRef: { current: box }, getLexicalEditor: () => editor },
+      { cascadeContext: { state: { agentStateProvider: { getState: () => ({ conversationId: id, status: id === cascadeId ? status : 2, waitingSteps }) } } } },
+      service
+    ];
+    input.__reactFiber$fixture = values.reduceRight((rest, value) => ({ tag: 10, memoizedProps: { value }, return: rest }), null);
+    input.closest = selector => selector === '[data-agy-editor-slot]' && input.parentNode?.dataset.agyEditorSlot === '' ? input.parentNode : null;
+    input.querySelector = () => ({ textContent: draft.items[0]?.chunk?.value });
+    const step = { items: makeText('original sent prompt'), media: [] };
+    element.__reactFiber$fixture = { memoizedProps: { cascadeId: id, metadata: { index: 4 }, step }, return: input.__reactFiber$fixture };
+    element.closest = () => ({ querySelector: () => input });
+    return { dock, input, element, editor, box, step, text: () => draft.items[0]?.chunk?.value };
+  }
+  const original = mountComposer(cascadeId, makeState(makeText('bottom draft')), [{ uri: 'bottom.png' }]);
+  const unrelated = mountComposer('other-conversation', makeState(makeText('unrelated')), []);
+  let mounted = [original.input, unrelated.input];
+  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
+  const adapter = context.__agyNativeAdapter;
+  const begin = fixture => adapter.beginEdit(fixture.element, { onFeedback: message => feedback.push(message) });
+
+  await assert.rejects(begin(original), waitMessage);
+  status = 1;
+  waitingSteps = [{}];
+  await assert.rejects(begin(original), waitMessage);
+  waitingSteps = [];
+  original.step.media = [{ uri: 'https://local.test/attachment' }];
+  const loading = begin(original);
+  assert.equal(original.text(), 'bottom draft');
+  status = 2;
+  releaseFetch({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) });
+  await assert.rejects(loading, waitMessage);
+  assert.equal(original.input.parentNode, original.dock);
+  assert.equal(original.box.getMediaAttachments()[0].uri, 'bottom.png');
+  original.step.media = [];
+
+  status = 1;
+  const edit = await begin(original);
+  original.editor.setEditorState(makeState(makeText('edited text')));
+  original.box.setMediaAttachments([{ uri: 'edited.png' }]);
+  status = 4;
+  for (const [type, selector] of [['click', 'send-button'], ['keydown', 'contenteditable']]) {
+    let prevented = false, stopped = false;
+    edit.inlineHost.listeners.get(type)({
+      key: 'Enter', target: { closest: value => value.includes(selector) ? {} : null },
+      preventDefault() { prevented = true; }, stopPropagation() { stopped = true; }
+    });
+    assert.ok(prevented && stopped, type);
+  }
+  await service.sendUserCascadeMessage({ cascadeId, items: makeText('edited text') });
+  assert.equal(feedback.length, 3);
+  assert.ok(feedback.every(message => waitMessage.test(message)));
+  assert.deepEqual(calls, []);
+  assert.equal(adapter.pendingEdit, edit);
+
+  original.dock.isConnected = false;
+  adapter.suspendEdit();
+  assert.equal(original.input.parentNode, edit.inlineHost);
+  assert.equal(edit.inlineHost.parentNode, original.element);
+  adapter.retryComposerRecoveries();
+  assert.equal(original.input.parentNode, edit.inlineHost);
+  assert.equal(unrelated.text(), 'unrelated');
+  const remounted = mountComposer(cascadeId, makeState(makeText('')), []);
+  mounted = [unrelated.input, remounted.input, original.input];
+  adapter.retryComposerRecoveries();
+  assert.equal(edit.inlineHost.parentNode, null);
+  assert.equal(remounted.text(), 'bottom draft');
+  assert.equal(remounted.box.getMediaAttachments()[0].uri, 'bottom.png');
+  assert.equal(adapter.resumeEdit(remounted.element), null);
+  status = 1;
+  assert.ok(adapter.resumeEdit(remounted.element));
+  assert.equal(remounted.text(), 'edited text');
+  assert.equal(remounted.box.getMediaAttachments()[0].uri, 'edited.png');
+
+  failure = 'revert';
+  const payload = { cascadeId, items: makeText('edited text'), media: [{ uri: 'edited.png' }] };
+  await assert.rejects(service.sendUserCascadeMessage(payload), /revert/);
+  assert.deepEqual(calls, ['revert']);
+  assert.match(feedback.at(-1), /Could not revert/);
+  assert.equal(remounted.text(), 'bottom draft');
+  assert.ok(adapter.resumeEdit(remounted.element));
+  failure = 'send';
+  remounted.editor.setEditorState({ toJSON: () => ({ root: { type: 'root', children: [{ type: 'text', text: 'edited text' }] } }) });
+  adapter.pendingEdit.inlineHost.listeners.get('click')({
+    target: { closest: selector => selector.includes('send-button') ? {} : null },
+    preventDefault() {}, stopPropagation() {}
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ['revert', 'revert', 'send']);
+  assert.match(feedback.at(-1), /Could not send/);
+  assert.equal(remounted.input.parentNode, remounted.dock);
+  assert.equal(remounted.text(), 'bottom draft');
+  assert.equal(remounted.box.getMediaAttachments()[0].uri, 'bottom.png');
+  assert.equal(remounted.dock.children[0].dataset.testid, 'agy-restore-unsent-edit');
+});
+
+async function inlineEditFixture(testContext) {
+  const { JSDOM } = await import('jsdom');
+  const { window } = new JSDOM(`<div data-testid="conversation-view">
+    <div data-testid="user-input-step"></div>
+    <footer><div data-testid="agent-input-box"><div contenteditable="true"></div><button data-testid="send-button"></button></div></footer>
+  </div>`);
+  testContext.after(() => window.close());
+  const { document } = window;
+  const input = document.querySelector('[data-testid="agent-input-box"]');
+  const user = document.querySelector('[data-testid="user-input-step"]');
+  const text = value => ({ type: 'text', text: value });
+  const file = name => ({ scopeItem: { case: 'file', value: { absoluteUri: `file:///workspace/${name}` } } });
+  const mention = value => ({ type: 'contextScopeItemMention', data: { data: JSON.stringify(value) } });
+  const state = (...paragraphs) => ({ root: { type: 'root', children: paragraphs.map(children => ({ type: 'paragraph', children })) } });
+  const feedback = [], calls = [];
+  let content = state([text('bottom')]), media = [{ uri: 'bottom.png' }];
+  const editor = {
+    getEditorState: () => ({ toJSON: () => content }),
+    setEditorState(next) { content = next; }
+  };
+  const box = {
+    lexicalRef: { current: editor }, getMediaAttachments: () => media,
+    setMediaAttachments(next) { media = next; }
+  };
+  const chat = {
+    cascadeId: 'conv-579', inputBoxRef: { current: box },
+    stepHandler: { async revertToIndex() { calls.push('revert'); } },
+    async sendMessage(payload) { calls.push(payload); }
+  };
+  const service = { forkConversation() {}, async sendUserCascadeMessage(payload) { calls.push(payload); return false; } };
+  input.__reactFiber$test = { tag: 10, memoizedProps: { value: chat }, return: { tag: 10, memoizedProps: { value: service } } };
+  const step = { items: [{ chunk: { case: 'text', value: 'old' } }, { chunk: { case: 'item', value: file('old.txt') } }], media: [{ uri: 'old.png' }] };
+  user.__reactFiber$test = { memoizedProps: { cascadeId: chat.cascadeId, metadata: { index: 3 }, step }, return: input.__reactFiber$test };
+  const context = vm.createContext({
+    document, HU: metadata => metadata.index,
+    LN: items => JSON.stringify(state(items.map(({ chunk }) => chunk.case === 'item' ? mention(chunk.value) : text(chunk.value)))),
+    IJ: (_, json) => JSON.parse(json),
+    __agyNativeBindings: {
+      composerNodeToItem(node) {
+        if (!node.data?.data) return { chunk: { case: 'text', value: '@[scope-item]' } };
+        return { chunk: { case: 'item', value: JSON.parse(node.data.data) } };
+      }
+    }
+  });
+  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
+  const adapter = context.__agyNativeAdapter;
+  const begin = () => adapter.beginEdit(user, { onFeedback: message => feedback.push(message) });
+  const submit = async (key = 'Enter') => {
+    if (key === 'click') input.querySelector('button').click();
+    else input.firstElementChild.dispatchEvent(new window.KeyboardEvent('keydown', { bubbles: true, cancelable: true, key }));
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  return { adapter, begin, submit, calls, chat, box, service, editor, state, text, file, mention, feedback, context,
+    content: () => content, recovery: () => document.querySelector('[data-testid="agy-restore-unsent-edit"]') };
+}
+
+test('Issue #579 direct edits use only current references, paragraph and soft breaks, whitespace and media', async testContext => {
+  const { begin, submit, editor, box, calls, state, text, file, mention } = await inlineEditFixture(testContext);
+  const reference = file('new.txt');
+  const quote = { scopeItem: { case: 'quote', value: { text: 'snippet' } } };
+  await begin();
+  editor.setEditorState(state([text(' A'), { type: 'linebreak' }, text('B'), mention(reference), text('  ')], [], [mention(quote), { type: 'tab' }, text('C ')]));
+  box.setMediaAttachments([{ uri: 'new.png' }]);
+  await submit();
+  assert.deepEqual(structuredClone(calls[1].items.map(item => item.chunk)), [
+    { case: 'text', value: ' A\nB' }, { case: 'item', value: reference }, { case: 'text', value: '  \n\n' },
+    { case: 'item', value: quote }, { case: 'text', value: '\tC ' }
+  ]);
+  assert.deepEqual(structuredClone(calls[1].media), [{ uri: 'new.png' }]);
+  await begin();
+  editor.setEditorState(state([mention(reference)]));
+  box.setMediaAttachments([]);
+  await submit('click');
+  assert.deepEqual(structuredClone(calls[3].items), [{ chunk: { case: 'item', value: reference } }]);
+  assert.equal(calls[3].media.length, 0);
+  await begin();
+  editor.setEditorState(state([]));
+  box.setMediaAttachments([{ uri: 'only.png' }]);
+  await submit('click');
+  assert.equal(calls[5].items.length, 0);
+  assert.equal(calls[5].media[0].uri, 'only.png');
+});
+
+test('Issue #579 incomplete conversions keep the live edit and block rollback even with attachments', async testContext => {
+  const { adapter, begin, submit, feedback, editor, box, context, calls, state, text, mention, file, content } = await inlineEditFixture(testContext);
+  const edit = await begin();
+  for (const node of [
+    { type: 'unknown', text: 'not plain text' }, { type: 'mention', mentionName: 'label only' },
+    { type: 'beautifulMention', data: { data: 'broken' } }, { type: 'contextScopeItemMention', data: { data: '{}', resolving: true } },
+    mention({ scopeItem: {} })
+  ]) {
+    const current = state([text('partial'), node]);
+    editor.setEditorState(current);
+    await submit('click');
+    assert.equal(content(), current);
+    assert.equal(edit.status.textContent, feedback.at(-1));
+    assert.match(edit.status.textContent, /not reverted/);
+  }
+  context.__agyNativeBindings = {};
+  editor.setEditorState(state([mention(file('new.txt'))]));
+  await submit();
+  editor.setEditorState(state([text('valid')]));
+  box.getMediaAttachments = () => null;
+  await submit();
+  assert.equal(feedback.length, 7);
+  assert.equal(adapter.pendingEdit, edit);
+  assert.deepEqual(calls, []);
+});
+
+test('Issue #579 failed resend never replaces waiting input and is recoverable only by hand in the right empty composer', async testContext => {
+  const fixture = await inlineEditFixture(testContext);
+  const { adapter, begin, submit, chat, editor, box, calls, state, text, file, mention, content, recovery } = fixture;
+  let fail;
+  chat.sendMessage = payload => new Promise((_, reject) => { calls.push(payload); fail = reject; });
+  const bottom = content();
+  await begin();
+  const edited = state([text('B'), { type: 'linebreak' }, mention(file('new.txt'))]);
+  editor.setEditorState(edited);
+  box.setMediaAttachments([{ uri: 'B.png' }]);
+  await submit();
+  assert.deepEqual(content(), bottom);
+  assert.equal(box.getMediaAttachments()[0].uri, 'bottom.png');
+  const waiting = state([text('bottom plus C')]);
+  editor.setEditorState(waiting);
+  box.setMediaAttachments([...box.getMediaAttachments(), { uri: 'C.png' }]);
+  fail(new Error('send failed'));
+  await new Promise(resolve => setImmediate(resolve));
+  adapter.retryComposerRecoveries();
+  assert.equal(adapter.getSuspendedEdit(chat.cascadeId), null);
+  const stale = recovery();
+  stale.click();
+  assert.match(stale.textContent, /clear the current message/);
+  assert.equal(content(), waiting);
+  assert.deepEqual(box.getMediaAttachments().map(item => item.uri), ['bottom.png', 'C.png']);
+  editor.setEditorState(state([]));
+  stale.click();
+  assert.equal(box.getMediaAttachments().length, 2);
+  box.setMediaAttachments([]);
+  chat.cascadeId = 'another';
+  stale.click();
+  adapter.retryComposerRecoveries();
+  assert.equal(recovery(), null);
+  assert.deepEqual(content(), state([]));
+  chat.cascadeId = 'conv-579';
+  adapter.retryComposerRecoveries();
+  const setMedia = box.setMediaAttachments;
+  box.setMediaAttachments = () => { throw Error('not ready'); };
+  recovery().click();
+  assert.deepEqual(content(), state([]));
+  box.setMediaAttachments = setMedia;
+  recovery().click();
+  assert.equal(recovery(), null);
+  assert.deepEqual(content(), edited);
+  assert.equal(box.getMediaAttachments()[0].uri, 'B.png');
+  assert.equal(calls.length, 2);
+});
+
+test('Issue #579 native send hook keeps multiple rejected edits separate without resending', async testContext => {
+  const { begin, service, chat, editor, box, calls, state, text, content, recovery } = await inlineEditFixture(testContext);
+  for (const value of ['first', 'second']) {
+    await begin();
+    const payload = { cascadeId: chat.cascadeId, items: [{ chunk: { case: 'text', value } }], media: [{ uri: value }] };
+    assert.equal(await service.sendUserCascadeMessage(payload), false);
+    assert.deepEqual(content(), state([text('bottom')]));
+    assert.equal(box.getMediaAttachments()[0].uri, 'bottom.png');
+  }
+  for (const value of ['first', 'second']) {
+    editor.setEditorState(state([]));
+    box.setMediaAttachments([]);
+    recovery().click();
+    assert.deepEqual(content(), state([text(value)]));
+    assert.equal(box.getMediaAttachments()[0].uri, value);
+  }
+  assert.equal(recovery(), null);
+  assert.equal(calls.length, 4);
 });
 
 test('context override reaches the native config resolver and restores the default without mutating base config', () => {
@@ -894,7 +1288,7 @@ test('stable sendUserCascadeMessage wrapper preserves edit revert even when comp
         tag: 10, type: {}, memoizedProps: { value: { stepHandler } },
         return: {
           tag: 10, type: {}, memoizedProps: { value: { inputBoxRef: { current: box }, getLexicalEditor: () => editor } },
-          return: { tag: 10, type: {}, memoizedProps: { value: service }, return: { tag: 10, type: {}, memoizedProps: { value: { get: k => k === 'conversationView' ? { conversationOnlyRevertEnabled: true } : undefined, featureNames: ['conversationView'] } }, return: null } }
+          return: { tag: 10, type: {}, memoizedProps: { value: service }, return: null }
         }
       }
     }
@@ -1116,12 +1510,85 @@ test('createProjectsFromDroppedEntries creates git and plain folder projects, de
   assert.equal(createdCalls.length, 0);
 });
 
+test('inline edit ignores empty popup portals but leaves visible menus and IME keys alone', async t => {
+  const { JSDOM } = await import('jsdom');
+  const { window } = new JSDOM(`
+    <div data-testid="conversation-view">
+      <div data-testid="user-input-step"></div>
+      <footer><div data-testid="agent-input-box"><div contenteditable="true"></div></div></footer>
+    </div>
+    <div role="listbox"></div><div role="listbox"></div>`);
+  t.after(() => window.close());
+  const { document } = window;
+  const user = document.querySelector('[data-testid="user-input-step"]');
+  const input = document.querySelector('[data-testid="agent-input-box"]');
+  const editorRoot = input.firstElementChild;
+  const dock = input.parentNode;
+  const calls = [];
+  const editor = {
+    getEditorState: () => ({ toJSON: () => ({ root: { type: 'root', children: [{ type: 'text', text: editorRoot.textContent }] } }) }),
+    setEditorState: state => { editorRoot.textContent = state.root.children[0].text; }
+  };
+  const chat = {
+    stepHandler: { revertToIndex: async (_, index) => calls.push(['revert', index]) },
+    sendMessage: async payload => calls.push(['send', payload.items[0].chunk.value, payload.resend]),
+    inputBoxRef: { current: { lexicalRef: { current: editor }, getMediaAttachments: () => [] } }
+  };
+  user.__reactFiber$test = {
+    memoizedProps: { cascadeId: 'conversation', metadata: { index: 5 }, step: { items: [{ chunk: { case: 'text', value: 'old' } }] } },
+    return: { tag: 10, memoizedProps: { value: chat } }
+  };
+  const context = vm.createContext({
+    document, HU: metadata => metadata.index,
+    LN: items => JSON.stringify({ root: { children: [{ text: items[0].chunk.value }] } }),
+    IJ: (_, json) => JSON.parse(json)
+  });
+  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
+  const adapter = context.__agyNativeAdapter;
+  const press = (key, init) => !editorRoot.dispatchEvent(new window.KeyboardEvent('keydown', {
+    bubbles: true, cancelable: true, key, ...init
+  }));
+
+  editorRoot.textContent = 'bottom draft';
+  const edit = await adapter.beginEdit(user);
+  const menu = document.body.appendChild(document.createElement('div'));
+  menu.setAttribute('role', 'menu');
+  menu.getBoundingClientRect = () => ({ width: 120, height: 40 });
+  assert.equal(press('Enter'), false);
+  assert.equal(press('Escape'), false);
+  menu.hidden = true;
+  const option = document.querySelector('[role="listbox"]').appendChild(document.createElement('div'));
+  option.setAttribute('role', 'option');
+  option.getBoundingClientRect = () => ({ width: 100, height: 24 });
+  assert.equal(press('Enter'), false, 'a positioned option can extend outside a zero-sized listbox');
+  option.remove();
+  assert.equal(press('Enter', { isComposing: true }), false);
+  assert.equal(press('Escape', { keyCode: 229 }), false);
+  assert.equal(adapter.pendingEdit, edit);
+  assert.equal(press('Escape'), true);
+  assert.equal(adapter.pendingEdit, null);
+  assert.equal(input.parentNode, dock);
+  assert.equal(editorRoot.textContent, 'bottom draft');
+  assert.deepEqual(calls, []);
+
+  menu.remove();
+  await adapter.beginEdit(user);
+  editorRoot.textContent = 'updated';
+  assert.equal(press('Enter'), true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, [['revert', 4], ['send', 'updated', 'edit']]);
+  assert.equal(adapter.pendingEdit, null);
+  assert.equal(input.parentNode, dock);
+  assert.equal(document.querySelector('[data-agy-editor-slot]'), null);
+  assert.equal(editorRoot.textContent, 'bottom draft');
+});
+
 test('inline edit capture-phase Enter and Send click revert and resend directly even when sendUserCascadeMessage was never hooked, and authService exposes loginSession helpers (Issues #58 & #56)', async () => {
   const events = [];
   const hostListeners = new Map();
   let editorText = 'edited initial prompt';
   const editor = {
-    getEditorState: () => ({ toJSON: () => ({ root: { type: 'root', children: [{ type: 'paragraph', children: [{ text: editorText }] }] } }) }),
+    getEditorState: () => ({ toJSON: () => ({ root: { type: 'root', children: [{ type: 'paragraph', children: [{ type: 'text', text: editorText }] }] } }) }),
     setEditorState() {},
     focus() {}
   };
@@ -1177,7 +1644,7 @@ test('inline edit capture-phase Enter and Send click revert and resend directly 
           tag: 10, type: {}, memoizedProps: { value: { inputBoxRef: { current: box }, getLexicalEditor: () => editor } },
           return: {
             tag: 10, type: {}, memoizedProps: { value: service },
-            return: { tag: 10, type: {}, memoizedProps: { value: { core: { authService: authSvc } } }, return: { tag: 10, type: {}, memoizedProps: { value: { get: k => k === 'conversationView' ? { conversationOnlyRevertEnabled: true } : undefined, featureNames: ['conversationView'] } }, return: null } }
+            return: { tag: 10, type: {}, memoizedProps: { value: { core: { authService: authSvc } } }, return: null }
           }
         }
       }
@@ -1247,7 +1714,6 @@ test('inline edit capture-phase Enter and Send click revert and resend directly 
   assert.equal(removedAttr, 'data-agy-editing-target');
   assert.equal(inputBox.parentNode, bottomDock);
   assert.deepEqual(JSON.parse(JSON.stringify(events)), [
-    ['cancel', 'conv-initial-58'],
     ['revert', 'conv-initial-58', 1, { conversationOnly: true }],
     ['sendMessage', 'conv-initial-58', 'edited initial prompt', 'edit']
   ]);
@@ -1269,7 +1735,6 @@ test('inline edit capture-phase Enter and Send click revert and resend directly 
   await new Promise(r => setImmediate(r));
   assert.equal(adapter.pendingEdit, null);
   assert.deepEqual(JSON.parse(JSON.stringify(events)), [
-    ['cancel', 'conv-initial-58'],
     ['revert', 'conv-initial-58', 1, { conversationOnly: true }],
     ['sendMessage', 'conv-initial-58', 'second click edit', 'edit']
   ]);
@@ -1291,7 +1756,6 @@ test('inline edit capture-phase Enter and Send click revert and resend directly 
   await new Promise(r => setImmediate(r));
   assert.equal(adapter.pendingEdit, null);
   assert.deepEqual(JSON.parse(JSON.stringify(events)), [
-    ['cancel', 'conv-initial-58'],
     ['revert', 'conv-initial-58', 1, { conversationOnly: true }],
     ['sendMessage', 'conv-initial-58', 'cmd enter edit', 'edit']
   ]);
@@ -1305,7 +1769,7 @@ test('inline edit capture-phase Enter and Send click revert and resend directly 
   box.setMediaAttachments = next => { currentMedia = [...next]; };
   const originalSnap = { toJSON: () => ({ root: { type: 'root', children: [{ text: 'unsent original draft' }] } }) };
   let restoredEditorState = null;
-  editor.getEditorState = () => ({ toJSON: () => ({ root: { type: 'root', children: [{ text: editorText }] } }) });
+  editor.getEditorState = () => ({ toJSON: () => ({ root: { type: 'root', children: [{ type: 'text', text: editorText }] } }) });
   editor.setEditorState = next => { restoredEditorState = next; };
   await adapter.beginEdit(element);
   assert.ok(adapter.pendingEdit);
@@ -1325,7 +1789,7 @@ test('inline edit capture-phase Enter and Send click revert and resend directly 
   assert.equal(plainPrevented, false, 'plain Enter must pass through for newline when sendWithModEnter is true');
   assert.ok(adapter.pendingEdit, 'inline edit must stay active after plain Enter in mod-enter mode');
 
-  // External run auto-cancel restores original draft & attachments
+  // Canceling the edit restores the original draft and attachments
   currentMedia = [{ name: 'edited-msg.png' }];
   adapter.cancelEdit({ restoreDraft: true });
   assert.equal(adapter.pendingEdit, null);
@@ -1351,7 +1815,6 @@ test('inline edit capture-phase Enter and Send click revert and resend directly 
   assert.equal(ctrlPrevented, true);
   assert.equal(adapter.pendingEdit, null);
   assert.deepEqual(JSON.parse(JSON.stringify(events)), [
-    ['cancel', 'conv-initial-58'],
     ['revert', 'conv-initial-58', 1, { conversationOnly: true }],
     ['sendMessage', 'conv-initial-58', 'ctrl enter in mod mode', 'edit']
   ]);
@@ -1431,6 +1894,177 @@ test('runtime option setters survive early boot before conversation service moun
     Array.from(sentPayloads[0].cascadeConfig.plannerConfig.promptSectionCustomizationConfig.appendPromptSections, p => p.title),
     ['powertools_stage_updates', 'powertools_efficient_io']
   );
+
+  adapter.dispose();
+});
+
+test('PR #196 composer draft helpers resolve workspaceUri and propagate boolean failures in replaceComposerText and restoreComposerSnapshot', () => {
+  let currentState = {
+    toJSON: () => ({
+      root: {
+        type: 'root',
+        children: [
+          {
+            type: 'paragraph',
+            children: [
+              { type: 'text', text: 'Check ' },
+              { type: 'mention', mentionName: 'settings.mjs' },
+              { type: 'linebreak' },
+              { type: 'text', text: 'carefully' }
+            ]
+          },
+          {
+            type: 'paragraph',
+            children: [{ type: 'text', text: 'and run tests' }]
+          }
+        ]
+      }
+    })
+  };
+  let throwOnSet = false;
+  let returnFalseOnSet = false;
+  let throwOnParse = false;
+  let throwOnBuild = false;
+
+  const lexicalEditor = {
+    getEditorState: () => currentState,
+    setEditorState(next) {
+      if (throwOnSet) throw new Error('setEditorState failed');
+      if (returnFalseOnSet) return false;
+      currentState = next;
+      return true;
+    },
+    focus() {}
+  };
+
+  const summaries = {
+    'conv-1': {
+      trajectoryMetadata: {
+        workspaces: [{ workspaceFolderAbsoluteUri: 'file:///workspace/alpha' }]
+      }
+    },
+    'conv-proj': {
+      projectId: 'proj-2',
+      lastModifiedTime: { seconds: 200 },
+      trajectoryMetadata: {
+        projectId: 'proj-2',
+        workspaces: [{ workspaceFolderAbsoluteUri: 'file:///workspace/beta' }]
+      }
+    }
+  };
+  const reduxStore = {
+    getState: () => ({
+      trajectorySummaries: { summaries },
+      projects: { projects: { 'proj-3': { folderUri: 'file:///workspace/gamma' } } }
+    }),
+    dispatch() {}
+  };
+  const inputBoxEl = {
+    closest: () => inputBoxEl,
+    matches: () => false,
+    querySelector: () => null,
+    '__reactFiber$composer': {
+      tag: 10,
+      type: {},
+      memoizedProps: { value: { store: reduxStore } },
+      return: {
+        tag: 10,
+        type: {},
+        memoizedProps: {
+          value: {
+            inputBoxRef: { current: { lexicalRef: { current: lexicalEditor } } },
+            getLexicalEditor: () => lexicalEditor
+          }
+        },
+        return: null
+      }
+    }
+  };
+
+  const loc = { pathname: '/c/conv-1', search: '' };
+  const context = vm.createContext({
+    location: loc,
+    URLSearchParams,
+    document: {
+      activeElement: inputBoxEl,
+      querySelector: () => inputBoxEl,
+      querySelectorAll: () => [inputBoxEl]
+    },
+    LN(items) {
+      if (throwOnBuild) throw new Error('LN failed');
+      const text = items?.[0]?.chunk?.value ?? '';
+      return JSON.stringify({
+        root: {
+          type: 'root',
+          children: [{ type: 'paragraph', children: [{ type: 'text', text }] }]
+        }
+      });
+    },
+    IJ(_editor, serialized) {
+      if (throwOnParse) throw new Error('IJ parse failed');
+      const parsed = typeof serialized === 'string' ? JSON.parse(serialized) : serialized;
+      return { toJSON: () => parsed };
+    }
+  });
+
+  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
+  const adapter = context.__agyNativeAdapter;
+
+  // 1. workspaceUri resolution across explicit id, active /c/<id> route, and ?project=<id>
+  assert.equal(adapter.workspaceUri('conv-1'), 'file:///workspace/alpha');
+  assert.equal(adapter.workspaceUri(''), 'file:///workspace/alpha');
+  loc.pathname = '/';
+  loc.search = '?project=proj-2';
+  assert.equal(adapter.workspaceUri(''), 'file:///workspace/beta');
+  loc.search = '?project=proj-3';
+  assert.equal(adapter.workspaceUri(''), 'file:///workspace/gamma');
+  loc.search = '?project=unknown';
+  assert.equal(adapter.workspaceUri('missing'), '');
+
+  // 2. readComposerDraft reads text + Lexical snapshot cleanly
+  const initialDraft = adapter.readComposerDraft(inputBoxEl);
+  assert.equal(initialDraft.text, 'Check @settings.mjs\ncarefully\nand run tests');
+  assert.equal(typeof initialDraft.snapshot?.json, 'string');
+  assert.ok(initialDraft.snapshot?.state);
+
+  // 3. replaceComposerText succeeds when healthy and returns false (never true!) on write/binding failures
+  assert.equal(adapter.replaceComposerText('Enhanced prompt text', inputBoxEl), true);
+  assert.equal(adapter.readComposerDraft(inputBoxEl).text, 'Enhanced prompt text');
+
+  assert.equal(adapter.replaceComposerText(null, inputBoxEl), false);
+  throwOnSet = true;
+  assert.equal(adapter.replaceComposerText('Should fail set', inputBoxEl), false);
+  assert.equal(adapter.readComposerDraft(inputBoxEl).text, 'Enhanced prompt text');
+  throwOnSet = false;
+
+  returnFalseOnSet = true;
+  assert.equal(adapter.replaceComposerText('Should fail false return', inputBoxEl), false);
+  returnFalseOnSet = false;
+
+  throwOnParse = true;
+  assert.equal(adapter.replaceComposerText('Should fail IJ', inputBoxEl), false);
+  throwOnParse = false;
+
+  throwOnBuild = true;
+  assert.equal(adapter.replaceComposerText('Should fail LN', inputBoxEl), false);
+  throwOnBuild = false;
+
+  // 4. restoreComposerSnapshot returns false when Lexical snapshot apply fails (never swallows errors!)
+  throwOnParse = true;
+  assert.equal(adapter.restoreComposerSnapshot(initialDraft.snapshot, inputBoxEl), false);
+  assert.equal(adapter.readComposerDraft(inputBoxEl).text, 'Enhanced prompt text');
+  throwOnParse = false;
+
+  throwOnSet = true;
+  assert.equal(adapter.restoreComposerSnapshot(initialDraft.snapshot, inputBoxEl), false);
+  throwOnSet = false;
+
+  assert.equal(adapter.restoreComposerSnapshot({ text: 'plain only without lexical state' }, inputBoxEl), false);
+  assert.equal(adapter.restoreComposerSnapshot(null, inputBoxEl), false);
+
+  // Healthy restore brings back exact original rich draft (including @mention and linebreaks)
+  assert.equal(adapter.restoreComposerSnapshot(initialDraft.snapshot, inputBoxEl), true);
+  assert.equal(adapter.readComposerDraft(inputBoxEl).text, 'Check @settings.mjs\ncarefully\nand run tests');
 
   adapter.dispose();
 });
@@ -1552,4 +2186,466 @@ test('Issue #289: executionState tags /btw side questions separately from real s
   assert.deepEqual([...adapter.runningConversationIds()].sort(), ['main']);
 
   adapter.dispose();
+});
+
+
+test('auto-commit sends bypass Powertools overrides and stay out of conversation activity', async () => {
+  const calls = [];
+  const nativeResult = Promise.resolve('sent');
+  const base = Object.freeze({ checkpointConfig: { maxTokenLimit: 42 } });
+  const summaries = {
+    'auto-commit': { status: 2, trajectoryMetadata: { trajectoryType: 23 } },
+    normal: { status: 2, trajectoryType: 1 }
+  };
+  const service = {
+    store: { getState: () => ({ trajectorySummaries: { summaries } }), dispatch() {} },
+    forkConversation() {},
+    sendUserCascadeMessage(payload, options) {
+      assert.equal(this, service);
+      calls.push([payload, options]);
+      return nativeResult;
+    }
+  };
+  const element = { '__reactFiber$fixture': { tag: 10, memoizedProps: { value: service } } };
+  const context = vm.createContext({
+    document: { querySelector: () => element }, sjc: () => base,
+    tc: (_, value) => ({ ...value }), Wb: (_, value) => ({ ...value }), I: {}
+  });
+  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
+  const adapter = context.__agyNativeAdapter;
+  adapter.setContextLimit(256000);
+  const options = {};
+  const explicit = Object.freeze({ trajectoryType: 23, cascadeConfig: base });
+  const byId = Object.freeze({ cascadeId: 'auto-commit', cascadeConfig: base });
+  assert.equal(service.sendUserCascadeMessage(explicit, options), nativeResult);
+  assert.equal(service.sendUserCascadeMessage(byId, options), nativeResult);
+  assert.equal(calls[0][0], explicit);
+  assert.equal(calls[1][0], byId);
+  assert.equal(calls[1][1], options);
+  assert.equal(context.sjc(explicit), base);
+  assert.equal(context.sjc(byId), base);
+  await service.sendUserCascadeMessage({ cascadeId: 'normal', cascadeConfig: base });
+  assert.equal(calls[2][0].cascadeConfig.checkpointConfig.maxTokenLimit, 256000);
+  assert.equal(base.checkpointConfig.maxTokenLimit, 42);
+  assert.deepEqual([...adapter.runningConversationIds()], ['normal']);
+  assert.deepEqual([...adapter.runningConversations()].map(item => item.id), ['normal']);
+  assert.deepEqual(Object.keys(adapter.conversationDirectory().byId), ['normal']);
+});
+
+
+test('running conversations expose named real side questions with individual statuses and can focus a matching native row', () => {
+  const summaries = {
+    parent: { status: 1, annotations: { sideQuestionTitles: { 'sq-wait': 'Check   the working tree' } } },
+    'sq-wait': { parentCascadeId: 'parent', status: 1, waitingSteps: [1] },
+    'sq-run': { parentCascadeId: 'parent', status: 2, summary: 'Summary fallback' },
+    'sq-done': { parentCascadeId: 'parent', status: 1, terminationReason: 2 },
+    worker: { parentConversationId: 'parent', nestingDepth: 1, status: 2 }
+  };
+  const state = {
+    trajectorySummaries: { summaries },
+    ephemeralFork: { forks: { 'sq-run': { question: 'Review the build\nlogs' } } }
+  };
+  const root = { '__reactFiber$root': { tag: 10, memoizedProps: { value: { store: { getState: () => state, dispatch() {} } } } } };
+  const clicks = [];
+  const sideRow = id => ({ getAttribute: () => id, click: () => clicks.push(id) });
+  const rows = [sideRow('sq-run'), sideRow('sq-wait')];
+  let mountedPane = null;
+  const context = vm.createContext({
+    location: { pathname: '/c/parent' },
+    document: {
+      querySelector: () => root,
+      querySelectorAll: selector => selector.includes('side-question-row') ? rows : selector.includes('side-question-tab-conversation') && mountedPane ? [mountedPane] : []
+    }
+  });
+  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
+  const adapter = context.__agyNativeAdapter;
+  const [parent] = JSON.parse(JSON.stringify(adapter.runningConversations()));
+  assert.equal(parent.id, 'parent');
+  assert.equal(parent.activeSubagents, 3);
+  assert.equal(parent.status, 'waiting');
+  assert.deepEqual(parent.sideQuestions, [
+    { id: 'sq-wait', status: 'waiting', title: 'Check the working tree' },
+    { id: 'sq-run', status: 'running', title: 'Review the build logs' }
+  ]);
+  assert.equal(adapter.focusSideQuestion('wrong-parent', 'sq-run'), false);
+  assert.equal(adapter.focusSideQuestion('parent', 'sq-missing'), false);
+  assert.equal(adapter.focusSideQuestion('parent', 'sq-run'), true);
+  assert.deepEqual(clicks, ['sq-run']);
+  rows[1].click = () => { throw new Error('stale row'); };
+  assert.equal(adapter.focusSideQuestion('parent', 'sq-wait'), false);
+  mountedPane = { getAttribute: () => 'sq-done', querySelector: () => ({ focus: () => clicks.push('sq-done') }) };
+  assert.equal(adapter.focusSideQuestion('parent', 'sq-done'), true);
+  assert.deepEqual(clicks, ['sq-run', 'sq-done']);
+  summaries['sq-run'].status = 1;
+  summaries['sq-run'].terminationReason = 2;
+  assert.deepEqual(Array.from(adapter.runningConversations()[0].sideQuestions, item => item.id), ['sq-wait']);
+});
+
+test('capabilities walks the React Fiber ancestor chain once per call', () => {
+  let queryCalls = 0;
+  let fiberReads = 0;
+  const reduxStore = {
+    getState: () => ({
+      userStatus: {
+        email: 'dev@example.com',
+        name: 'Dev',
+        userTier: { id: 'pro', name: 'Pro' },
+        cascadeModelConfigData: { clientModelConfigs: [{ label: 'Gemini 4 Carbon', modelId: 'gemini-4-carbon' }] }
+      }
+    }),
+    dispatch() {}
+  };
+  const fiberRoot = {
+    tag: 10,
+    memoizedProps: { value: { store: reduxStore } },
+    return: {
+      tag: 10,
+      memoizedProps: { value: { cascadeContext: { state: { selectedModel: { label: 'Gemini 4 Carbon', contextWindowOptions: [200000] } } } } },
+      return: null
+    }
+  };
+  const element = {};
+  Object.defineProperty(element, '__reactFiber$singlewalk', {
+    enumerable: true,
+    get() {
+      fiberReads += 1;
+      return fiberRoot;
+    }
+  });
+  const context = vm.createContext({
+    document: {
+      querySelector: () => {
+        queryCalls += 1;
+        return element;
+      }
+    }
+  });
+  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
+  queryCalls = 0;
+  fiberReads = 0;
+  const caps = JSON.parse(JSON.stringify(context.__agyNativeAdapter.capabilities()));
+  assert.equal(caps.email, 'dev@example.com');
+  assert.equal(caps.model, 'Gemini 4 Carbon');
+  assert.equal(queryCalls, 1);
+  assert.equal(fiberReads, 1);
+});
+
+test('conversation annotation actions call updateConversationAnnotations with positional cascadeIds array and runtime bindings', async () => {
+  const calls = [];
+  const summaries = {
+    'conv-rename-1': { summary: 'Old Title', lastModifiedTime: { seconds: 1700000100n } }
+  };
+  const reduxStore = { getState: () => ({ trajectorySummaries: { summaries } }), dispatch() {} };
+  const service = {
+    forkConversation() {},
+    async updateConversationAnnotations(ids, annotations, mergeAnnotations) {
+      assert.ok(Array.isArray(ids), 'cascadeIds must be an array of strings');
+      calls.push({ ids: [...ids], annotations, mergeAnnotations });
+    }
+  };
+  const element = {
+    '__reactFiber$fixture': {
+      tag: 10, type: {}, memoizedProps: { value: { store: reduxStore } },
+      return: { tag: 10, type: {}, memoizedProps: { value: service }, return: null }
+    }
+  };
+  const context = vm.createContext({
+    document: { querySelector: () => element },
+    __agyNativeBindings: {
+      YF: { ConversationAnnotationsSchema: 'ann-schema' },
+      Wb: (schema, value) => ({ $schema: schema, ...value })
+    }
+  });
+  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
+  const adapter = context.__agyNativeAdapter;
+
+  const renameRes = await adapter.renameConversation('conv-rename-1', '  New Title  ');
+  assert.deepEqual(JSON.parse(JSON.stringify(renameRes)), { ok: true, title: 'New Title' });
+  assert.deepEqual(calls[0], {
+    ids: ['conv-rename-1'],
+    annotations: { $schema: 'ann-schema', title: 'New Title' },
+    mergeAnnotations: true
+  });
+
+  const unreadRes = await adapter.setConversationUnread('conv-rename-1', true);
+  assert.deepEqual(JSON.parse(JSON.stringify(unreadRes)), { ok: true, unread: true });
+  assert.deepEqual(calls[1], {
+    ids: ['conv-rename-1'],
+    annotations: { $schema: 'ann-schema', markedAsUnread: true },
+    mergeAnnotations: true
+  });
+
+  const readRes = await adapter.setConversationUnread('conv-rename-1', false);
+  assert.deepEqual(JSON.parse(JSON.stringify(readRes)), { ok: true, unread: false });
+  assert.deepEqual(calls[2].ids, ['conv-rename-1']);
+  assert.equal(calls[2].annotations.$schema, 'ann-schema');
+  assert.equal(calls[2].annotations.markedAsUnread, false);
+  assert.equal(typeof calls[2].annotations.lastUserViewTime?.seconds, 'bigint');
+  assert.equal(calls[2].mergeAnnotations, true);
+
+  const pinRes = await adapter.setConversationPinned('conv-rename-1', true);
+  assert.deepEqual(JSON.parse(JSON.stringify(pinRes)), { ok: true });
+  assert.deepEqual(calls[3], {
+    ids: ['conv-rename-1'],
+    annotations: { $schema: 'ann-schema', pinned: true },
+    mergeAnnotations: true
+  });
+
+  const archiveRes = await adapter.setConversationArchived('conv-rename-1', true);
+  assert.deepEqual(JSON.parse(JSON.stringify(archiveRes)), { ok: true });
+  assert.deepEqual(calls[4], {
+    ids: ['conv-rename-1'],
+    annotations: { $schema: 'ann-schema', archived: true },
+    mergeAnnotations: true
+  });
+
+  adapter.dispose();
+});
+
+test('updateConversationAnnotationsRpc resolves closure-scoped YF and Wb bindings from native-host wrapper', async () => {
+  const calls = [];
+  const service = {
+    forkConversation() {},
+    async updateConversationAnnotations(ids, annotations, mergeAnnotations) {
+      calls.push([ids, annotations, mergeAnnotations]);
+    }
+  };
+  const element = { '__reactFiber$fixture': { tag: 10, type: {}, memoizedProps: { value: service }, return: null } };
+  const source = readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8');
+  const context = vm.createContext({ document: { querySelector: () => element } });
+  const wrapped = `(function({ YF, Wb }) {\n${source}\n})({ YF: { ConversationAnnotationsSchema: 'closure-schema' }, Wb: (s, v) => ({ $schema: s, ...v }) });`;
+  vm.runInContext(wrapped, context);
+
+  const res = await context.__agyNativeAdapter.renameConversation('conv-closure-1', 'Renamed via closure');
+  assert.deepEqual(JSON.parse(JSON.stringify(res)), { ok: true, title: 'Renamed via closure' });
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [[
+    ['conv-closure-1'],
+    { $schema: 'closure-schema', title: 'Renamed via closure' },
+    true
+  ]]);
+  context.__agyNativeAdapter.dispose();
+});
+
+test('deleteConversation calls deleteCascadeTrajectory with positional string conversationId and clears optimistic state', async () => {
+  const deleteCalls = [];
+  const summaries = {
+    'conv-del-1': { summary: 'Original Title', lastModifiedTime: { seconds: 1700000100n } }
+  };
+  let notifyCount = 0;
+  const reduxStore = {
+    getState: () => ({ trajectorySummaries: { summaries } }),
+    subscribe: () => () => {},
+    dispatch() {}
+  };
+  const service = {
+    forkConversation() {},
+    async updateConversationAnnotations() {},
+    async deleteCascadeTrajectory(...args) {
+      deleteCalls.push(args);
+    }
+  };
+  const element = {
+    '__reactFiber$fixture': {
+      tag: 10, type: {}, memoizedProps: { value: { store: reduxStore } },
+      return: { tag: 10, type: {}, memoizedProps: { value: service }, return: null }
+    }
+  };
+  const context = vm.createContext({ document: { querySelector: () => element } });
+  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
+  const adapter = context.__agyNativeAdapter;
+  const unsub = adapter.subscribeStore(() => { notifyCount++; });
+
+  await adapter.renameConversation('conv-del-1', 'Optimistic Title');
+  await adapter.setConversationUnread('conv-del-1', true);
+  assert.equal(adapter.conversationSummary('conv-del-1')?.title, 'Optimistic Title');
+
+  const badRes = await adapter.deleteConversation('');
+  assert.equal(badRes.ok, false);
+  assert.equal(deleteCalls.length, 0);
+
+  const beforeNotify = notifyCount;
+  const delRes = await adapter.deleteConversation('conv-del-1');
+  assert.deepEqual(JSON.parse(JSON.stringify(delRes)), { ok: true });
+  assert.deepEqual(JSON.parse(JSON.stringify(deleteCalls)), [['conv-del-1']]);
+  assert.equal(typeof deleteCalls[0][0], 'string');
+  assert.ok(notifyCount > beforeNotify);
+  assert.equal(adapter.conversationSummary('conv-del-1')?.title, 'Original Title');
+
+  unsub?.();
+  adapter.dispose();
+});
+
+test('Issue #470: defaultBranchTitle and editText follow Powertools language when localizeHostUi keeps host in English', async () => {
+  const source = readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8');
+  const feedback = [];
+  const makeNode = () => ({
+    dataset: {}, isConnected: true, children: [], listeners: new Map(), parentNode: null,
+    append(...nodes) { for (const node of nodes) this.insertBefore(node, null); },
+    insertBefore(node, ref) {
+      node.remove();
+      const index = this.children.indexOf(ref);
+      this.children.splice(index < 0 ? this.children.length : index, 0, node);
+      node.parentNode = this;
+    },
+    prepend(node) { this.insertBefore(node, this.children[0]); },
+    addEventListener(type, handler) { this.listeners.set(type, handler); },
+    remove() {
+      if (this.parentNode) this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1);
+      this.parentNode = null;
+    }
+  });
+  const dock = makeNode();
+  const input = makeNode();
+  const element = makeNode();
+  dock.append(input);
+  const service = { forkConversation() {}, async sendUserCascadeMessage() {} };
+  const stepHandler = { resolveArtifactUrl: uri => uri, async revertToIndex() {} };
+  const editor = { getEditorState: () => ({ toJSON: () => [] }), setEditorState() {} };
+  const box = { lexicalRef: { current: editor }, getMediaAttachments: () => [], setMediaAttachments() {} };
+  const values = [
+    { stepHandler, async sendMessage() {} },
+    { cascadeId: 'conv-470', inputBoxRef: { current: box }, getLexicalEditor: () => editor },
+    { cascadeContext: { state: { agentStateProvider: { getState: () => ({ conversationId: 'conv-470', status: 2, waitingSteps: [] }) } } } },
+    service
+  ];
+  input.__reactFiber$fixture = values.reduceRight((rest, value) => ({ tag: 10, memoizedProps: { value }, return: rest }), null);
+  input.closest = () => null;
+  input.querySelector = () => ({ textContent: '' });
+  element.__reactFiber$fixture = {
+    memoizedProps: { cascadeId: 'conv-470', metadata: { index: 4 }, step: { items: [{ chunk: { case: 'text', value: 'hi' } }], media: [] } },
+    return: input.__reactFiber$fixture
+  };
+  element.closest = () => ({ querySelector: () => input });
+  const liveSettings = { language: 'zh-CN', localizeHostUi: false };
+  const ctx = vm.createContext({
+    document: { querySelector: () => element, querySelectorAll: () => [input], createElement: makeNode },
+    location: { pathname: '/c/conv-470' },
+    HU: metadata => metadata.index,
+    LN: items => JSON.stringify(items),
+    IJ: (_, json) => ({ toJSON: () => JSON.parse(json) }),
+    I: { CascadeConfigSchema: {} },
+    tc: (_, v) => structuredClone(v),
+    Wb: (_, v) => v,
+    __agyLocalization: { language: 'en' },
+    __agyInitialSettings: { language: 'zh-CN', localizeHostUi: false },
+    __agyPowertools: { get settings() { return { ...liveSettings }; } },
+    __agyToZhTw: value => value
+      .replaceAll('分支会话', '分支會話')
+      .replaceAll('请等待当前轮次结束后再编辑消息。', '請等待當前輪次結束後再編輯訊息。'),
+    __agyI18n: {
+      uiText: (zh, en, lang) => {
+        if (lang === 'fr' && en === 'Fork conversation') return 'Créer une branche';
+        if (lang === 'fr' && en === 'Wait for the current turn to finish before editing this message.') return 'Attendez la fin du tour en cours avant de modifier ce message.';
+        if (lang === 'zh-CN') return zh;
+        if (lang === 'zh-TW') {
+          if (zh === '分支会话') return '分支會話';
+          if (zh === '请等待当前轮次结束后再编辑消息。') return '請等待當前輪次結束後再編輯訊息。';
+        }
+        return en;
+      }
+    }
+  });
+  vm.runInContext(source, ctx);
+
+  // Even though __agyLocalization.language is 'en' (localizeHostUi: false), Powertools UI strings use zh-CN
+  assert.equal(ctx.__agyNativeAdapter.nextBranchTitle('', []), '分支会话 (1)');
+  await assert.rejects(
+    ctx.__agyNativeAdapter.beginEdit(element, { onFeedback: msg => feedback.push(msg) }),
+    /请等待当前轮次结束后再编辑消息。/
+  );
+
+  // Live language switches update both branch titles and edit warnings while __agyLocalization stays 'en'
+  liveSettings.language = 'zh-TW';
+  assert.equal(ctx.__agyNativeAdapter.nextBranchTitle('', []), '分支會話 (1)');
+  await assert.rejects(
+    ctx.__agyNativeAdapter.beginEdit(element, { onFeedback: msg => feedback.push(msg) }),
+    /請等待當前輪次結束後再編輯訊息。/
+  );
+
+  liveSettings.language = 'fr';
+  assert.equal(ctx.__agyNativeAdapter.nextBranchTitle('', []), 'Créer une branche (1)');
+  await assert.rejects(
+    ctx.__agyNativeAdapter.beginEdit(element, { onFeedback: msg => feedback.push(msg) }),
+    /Attendez la fin du tour en cours avant de modifier ce message\./
+  );
+});
+
+test('executionState surfaces active parallel tool and waiting tool even when a later sibling step already completed', () => {
+  const reduxStore = { getState: () => ({ trajectorySummaries: { summaries: {} } }), dispatch() {} };
+  let snapshot = {
+    conversationId: 'conv-parallel',
+    status: 2,
+    turns: [{ startStepIndex: 10 }],
+    trajectorySlice: {
+      stepsSlice: { startIndex: 10 },
+      stepsInSlice: [
+        { step: { case: 'userInput', value: {} }, status: 3 },
+        { step: { case: 'plannerResponse', value: { toolCalls: [{ name: 'update_focus' }, { name: 'run_command' }, { name: 'read_file' }] } }, status: 3 },
+        { step: { case: 'generic', value: {} }, status: 2, metadata: { toolCall: { name: 'update_focus' } } },
+        { step: { case: 'generic', value: {} }, status: 2, metadata: { toolCall: { name: 'run_command', id: 'command-call' } } },
+        { step: { case: 'generic', value: {} }, status: 3, metadata: { toolCall: { name: 'read_file' } } }
+      ]
+    }
+  };
+  const element = {
+    '__reactFiber$fixture': {
+      tag: 10, type: {}, memoizedProps: { value: { store: reduxStore } },
+      return: { tag: 10, type: {}, memoizedProps: { value: { cascadeContext: { state: { agentStateProvider: { getState: () => snapshot } } } } }, return: null }
+    }
+  };
+  const context = vm.createContext({ document: { querySelector: () => element, querySelectorAll: () => [element] } });
+  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
+
+  const runningExec = JSON.parse(JSON.stringify(context.__agyNativeAdapter.executionState('conv-parallel')));
+  assert.equal(runningExec.live.lastStatus, 3);
+  assert.equal(runningExec.live.activeToolName, 'run_command');
+  assert.equal(runningExec.live.activeToolCallId, 'command-call');
+  assert.equal(runningExec.live.toolName, 'run_command');
+
+  snapshot = {
+    ...snapshot,
+    trajectorySlice: {
+      stepsSlice: { startIndex: 10 },
+      stepsInSlice: [
+        { step: { case: 'userInput', value: {} }, status: 3 },
+        { step: { case: 'plannerResponse', value: { toolCalls: [{ name: 'run_command' }, { name: 'read_file' }] } }, status: 3 },
+        { step: { case: 'generic', value: {} }, status: 9, metadata: { toolCall: { name: 'run_command' } } },
+        { step: { case: 'generic', value: {} }, status: 3, metadata: { toolCall: { name: 'read_file' } } }
+      ]
+    }
+  };
+  const waitingExec = JSON.parse(JSON.stringify(context.__agyNativeAdapter.executionState('conv-parallel')));
+  assert.equal(waitingExec.live.waiting, true);
+  assert.equal(waitingExec.live.toolName, 'run_command');
+  assert.equal(waitingExec.live.activeToolName, undefined);
+});
+
+test('executionState ignores only generation errors known to precede the active turn', () => {
+  const slice = {
+    stepsSlice: { startIndex: 0 },
+    stepsInSlice: [
+      { step: { case: 'userInput' }, status: 3 },
+      { step: { case: 'errorMessage' }, status: 3 },
+      { step: { case: 'userInput' }, status: 3 },
+      { step: { case: 'plannerResponse', value: { thinking: 'Working' } }, status: 2 }
+    ]
+  };
+  const state = {
+    conversationId: 'current', status: 2,
+    turns: [{ startStepIndex: 0 }, { startStepIndex: 2 }], trajectorySlice: slice
+  };
+  const value = { cascadeContext: { state: { agentStateProvider: { getState: () => state } } } };
+  const element = { '__reactFiber$fixture': { tag: 10, type: {}, memoizedProps: { value }, return: null } };
+  const context = vm.createContext({ document: { querySelector: () => element, querySelectorAll: () => [element] } });
+  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
+  const errorFor = stepIndices => {
+    slice.generatorMetadatasInSlice = [{ stepIndices, error: 'HTTP 429' }];
+    const { live } = context.__agyNativeAdapter.executionState('current');
+    assert.equal(live.hasThinking, true);
+    return live.genError;
+  };
+  assert.equal(errorFor([0, 1]), '');
+  assert.equal(errorFor([1, 2]), 'HTTP 429');
+  assert.equal(errorFor([]), 'HTTP 429');
+  assert.equal(errorFor(undefined), 'HTTP 429');
 });

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { pathToFileURL } from 'node:url';
 import {
@@ -156,12 +156,15 @@ test('parseTasklistPids excludes self/parent PIDs, buildCleanTargetEnv scrubs ru
     PATH: 'C:\\Windows',
     ELECTRON_RUN_AS_NODE: '1',
     AGY_RELAUNCH_FROM_CMD: '1',
+    AGY_RELAUNCH_DETACH_SELF: '1',
     NODE_OPTIONS: '--inspect',
     ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1234',
     ANTIGRAVITY_CSRF_TOKEN: 'tok',
     ANTIGRAVITY_AGENTAPI_EXE: 'C:\\ls.exe',
     ANTIGRAVITY_SIDECAR_TOKEN: 'secret',
+    Http_Proxy: 'http://stale-mixed:9999',
     HTTP_PROXY: 'http://corp:8080',
+    Godebug: 'http2client=0',
     GODEBUG: 'http2client=0'
   };
   const withProxy = buildCleanTargetEnv(dirtyBase, {
@@ -171,10 +174,13 @@ test('parseTasklistPids excludes self/parent PIDs, buildCleanTargetEnv scrubs ru
   });
   assert.equal(withProxy.ELECTRON_RUN_AS_NODE, undefined);
   assert.equal(withProxy.AGY_RELAUNCH_FROM_CMD, undefined);
+  assert.equal(withProxy.AGY_RELAUNCH_DETACH_SELF, undefined);
   assert.equal(withProxy.NODE_OPTIONS, undefined);
   assert.equal(withProxy.ANTIGRAVITY_LS_ADDRESS, undefined);
   assert.equal(withProxy.ANTIGRAVITY_SIDECAR_TOKEN, undefined);
+  assert.equal(withProxy.Http_Proxy, undefined);
   assert.equal(withProxy.HTTP_PROXY, 'http://127.0.0.1:7897');
+  assert.equal(withProxy.Godebug, undefined);
   assert.equal(withProxy.GODEBUG, undefined);
 
   // Disabled proxy clears plugin-managed proxy vars when AGY_POWERTOOLS_PROXY_SPEC is present
@@ -317,6 +323,86 @@ test('Windows relaunch CLI falls back inline when the detached spawn throws or r
   assert.equal(failedChild.emit('error', new Error('spawn ENOENT')), true);
   assert.deepEqual(runJob.mock.calls.map(call => call.arguments), [[jobPath], [jobPath]]);
   assert.equal(exitProcess.mock.callCount(), 0);
+});
+
+test('Windows relaunch CLI with AGY_RELAUNCH_DETACH_SELF double-forks to survive Antigravity 2.38+ taskkill /T /F (Issue #399)', async t => {
+  const scriptPath = resolve('scripts/relaunch-worker.mjs');
+  const jobPath = resolve('relaunch-job.json');
+  const env = { AGY_RELAUNCH_DETACH_SELF: '1', ELECTRON_RUN_AS_NODE: '1' };
+  const unref = t.mock.fn();
+  const spawnProcess = t.mock.fn(() => ({ pid: 5678, unref }));
+  const runJob = t.mock.fn();
+  const exitProcess = t.mock.fn();
+
+  await runRelaunchWorkerCli(scriptPath, {
+    jobPath, platform: 'win32', env, execPath: process.execPath, spawnProcess, runJob, exitProcess
+  });
+
+  assert.deepEqual(spawnProcess.mock.calls.map(call => call.arguments), [
+    [process.execPath, [scriptPath, jobPath], {
+      detached: true, stdio: 'ignore', windowsHide: true, env: { ELECTRON_RUN_AS_NODE: '1' }
+    }]
+  ]);
+  assert.equal(unref.mock.callCount(), 1);
+  assert.deepEqual(exitProcess.mock.calls.map(call => call.arguments), [[0]]);
+  assert.equal(runJob.mock.callCount(), 0);
+});
+
+test('live Windows double-forked relaunch grandchild survives ancestor taskkill /T /F (Issue #399)', { skip: process.platform !== 'win32' }, async () => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-win-399-'));
+  let grandchildPid = 0;
+  try {
+    const pidFile = join(root, 'grandchild.pid');
+    const doneFile = join(root, 'grandchild.done');
+    const workerStub = join(root, 'worker-stub.mjs');
+    const workerUrl = new URL('../lib/relaunch-worker.mjs', import.meta.url).href;
+    writeFileSync(workerStub, `
+      import { writeFileSync } from 'node:fs';
+      import { fileURLToPath } from 'node:url';
+      import { runRelaunchWorkerCli } from ${JSON.stringify(workerUrl)};
+      await runRelaunchWorkerCli(fileURLToPath(import.meta.url), {
+        jobPath: ${JSON.stringify(pidFile)},
+        runJob: async () => {
+          writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+          await new Promise(r => setTimeout(r, 900));
+          writeFileSync(${JSON.stringify(doneFile)}, 'survived');
+          return { ok: true };
+        }
+      });
+    `);
+    const ancestor = spawn(process.execPath, ['-e', `
+      const { spawn } = require('node:child_process');
+      const child = spawn(process.execPath, [${JSON.stringify(workerStub)}, ${JSON.stringify(pidFile)}], {
+        detached: true, stdio: 'ignore', windowsHide: true,
+        env: { ...process.env, AGY_RELAUNCH_DETACH_SELF: '1' }
+      });
+      child.unref();
+      setInterval(() => {}, 1000);
+    `], { stdio: 'ignore', windowsHide: true });
+    try {
+      const deadline = Date.now() + 6000;
+      while (!existsSync(pidFile) && Date.now() < deadline) {
+        await new Promise(r => setTimeout(r, 40));
+      }
+      assert.equal(existsSync(pidFile), true, 'grandchild should start and write its pid');
+      grandchildPid = Number(readFileSync(pidFile, 'utf8').trim());
+      assert.ok(Number.isInteger(grandchildPid) && grandchildPid > 0);
+      // Wait briefly so intermediate child finishes exiting, then kill ancestor tree exactly like Antigravity 2.38.0
+      await new Promise(r => setTimeout(r, 150));
+      spawnSync('taskkill', ['/PID', String(ancestor.pid), '/T', '/F'], { windowsHide: true });
+      const doneDeadline = Date.now() + 6000;
+      while (!existsSync(doneFile) && Date.now() < doneDeadline) {
+        await new Promise(r => setTimeout(r, 50));
+      }
+      assert.equal(existsSync(doneFile), true, 'double-forked grandchild must survive ancestor taskkill /T /F');
+      assert.equal(readFileSync(doneFile, 'utf8'), 'survived');
+    } finally {
+      try { process.kill(ancestor.pid); } catch {}
+      if (grandchildPid) try { process.kill(grandchildPid); } catch {}
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('the relaunch batch file sets the cmd marker before selecting a worker runtime', () => {
@@ -1670,6 +1756,157 @@ test('credential switch process discovery never uses an unscoped PID list after 
   assert.throws(() => enumerate(env, 'error'), /process-list-unavailable/);
   assert.throws(() => enumerate(env, 'unexpected'), /process-list-unavailable/);
   assert.throws(() => enumerate({}), /process-list-unavailable/);
+});
+
+test('Issue #606: listWindowsImagePids scopes CJK and halfwidth/fullwidth-parenthesized usernames but still rejects filter metacharacters', () => {
+  const scoped = user => {
+    const calls = [];
+    const pids = listWindowsImagePids('language_server.exe', {
+      env: { USERNAME: user },
+      runCommand: (_cmd, args) => {
+        calls.push(args);
+        return { status: 0, stdout: '"language_server.exe","64001","Console","1","40,000 K"\r\n' };
+      }
+    });
+    return { pids, calls };
+  };
+
+  for (const user of ['测试用户', 'User(Test)', 'User（示例）', '张 三（示例）', 'A'.repeat(64)]) {
+    const label = JSON.stringify(user);
+    const { pids, calls } = scoped(user);
+    assert.deepEqual(pids, [64001], `expected the scoped PID for ${label}`);
+    assert.equal(calls.length, 1, `expected exactly one scoped query for ${label}`);
+    assert.ok(calls[0].includes(`USERNAME eq ${user}`), `missing USERNAME eq filter for ${label}: ${JSON.stringify(calls[0])}`);
+    assert.ok(calls[0].includes('IMAGENAME eq language_server.exe'));
+  }
+
+  // Quote, comma, semicolon, backslash, control chars and over-long names must never reach the /FI value
+  const unsafeUsers = ['bad"user', 'bad,user', 'bad;user', 'DOMAIN\\user', 'bad\u0001user', 'bad\nuser', 'A'.repeat(65)];
+  for (const user of unsafeUsers) {
+    const label = JSON.stringify(user);
+    const calls = [];
+    const pids = listWindowsImagePids('Antigravity.exe', {
+      env: { USERNAME: user },
+      runCommand: (_cmd, args) => {
+        calls.push(args);
+        return { status: 0, stdout: '"Antigravity.exe","64002","Console","1","90,000 K"\r\n' };
+      }
+    });
+    assert.deepEqual(pids, [64002], `expected the unfiltered fallback PID for ${label}`);
+    assert.equal(calls.length, 1, `unsafe USERNAME ${label} must skip the USERNAME query entirely`);
+    assert.equal(
+      calls[0].some(arg => arg.startsWith('USERNAME eq')),
+      false,
+      `unsafe USERNAME ${label} leaked into the tasklist filter: ${JSON.stringify(calls[0])}`
+    );
+    assert.ok(calls[0].includes('IMAGENAME eq Antigravity.exe'));
+  }
+});
+
+test('Issue #606: listWindowsCredentialWriters narrows CJK and parenthesized USERNAME/USERDOMAIN while rejecting " and ,', () => {
+  const processes = [
+    '"Antigravity.exe","1001","Console","1","250,000 K"',
+    '"language_server_windows_x64.exe","2001","Console","2","80,000 K"',
+    '"agy.exe","3001","Console","2","30,000 K"'
+  ].join('\r\n');
+  const assertNeverUnscoped = args => {
+    if (args.some(arg => arg.startsWith('USERNAME eq '))) {
+      assert.ok(args.some(arg => arg.startsWith('IMAGENAME eq ')), `USERNAME filter without IMAGENAME: ${JSON.stringify(args)}`);
+    }
+  };
+
+  // 1. requireUser: false accepts CJK and fullwidth parentheses and narrows per matched image
+  for (const user of ['测试用户', 'User（示例）']) {
+    const calls = [];
+    const writers = listWindowsCredentialWriters({
+      env: { USERNAME: user },
+      runCommand: (_cmd, args) => {
+        calls.push(args);
+        assertNeverUnscoped(args);
+        if (!args.includes('/FI')) return { status: 0, stdout: processes };
+        if (args.includes('IMAGENAME eq Antigravity.exe')) {
+          return { status: 0, stdout: '"Antigravity.exe","1001","Console","1","250,000 K"\r\n' };
+        }
+        if (args.includes('IMAGENAME eq agy.exe')) {
+          return { status: 0, stdout: '"agy.exe","3001","Console","2","30,000 K"\r\n' };
+        }
+        return { status: 0, stdout: '信息: 没有运行的任务匹配指定标准。\r\n' };
+      }
+    });
+    assert.deepEqual(writers, [1001, 3001], `expected per-image narrowing for ${JSON.stringify(user)}`);
+    assert.equal(calls.length, 4);
+    assert.deepEqual(calls[0], ['/FO', 'CSV', '/NH']);
+    for (const args of calls.slice(1)) assert.ok(args.includes(`USERNAME eq ${user}`), `missing narrowing filter for ${JSON.stringify(user)}`);
+  }
+
+  // 2. requireUser: false rejects quote/comma and falls back to the unfiltered PIDs without narrowing
+  for (const user of ['bad"user', 'bad,user']) {
+    const calls = [];
+    const writers = listWindowsCredentialWriters({
+      env: { USERNAME: user },
+      runCommand: (_cmd, args) => {
+        calls.push(args);
+        return { status: 0, stdout: processes };
+      }
+    });
+    assert.deepEqual(writers, [1001, 2001, 3001], `unfiltered fallback expected for ${JSON.stringify(user)}`);
+    assert.deepEqual(calls, [['/FO', 'CSV', '/NH']], `unsafe USERNAME ${JSON.stringify(user)} must not trigger a narrowed query`);
+  }
+
+  // 3. requireUser: true accepts Chinese + fullwidth/halfwidth parentheses in USERNAME and USERDOMAIN
+  const domainCalls = [];
+  const domainWriters = listWindowsCredentialWriters({
+    requireUser: true,
+    env: { USERNAME: 'User（示例）', USERDOMAIN: '公司(总部)' },
+    runCommand: (_cmd, args) => {
+      domainCalls.push(args);
+      assertNeverUnscoped(args);
+      if (!args.includes('/FI')) return { status: 0, stdout: processes };
+      if (args.includes('IMAGENAME eq Antigravity.exe')) {
+        return { status: 0, stdout: '"Antigravity.exe","1001","Console","1","250,000 K"\r\n' };
+      }
+      return { status: 0, stdout: 'INFO: No tasks are running which match the specified criteria.\r\n' };
+    }
+  });
+  assert.deepEqual(domainWriters, [1001]);
+  assert.equal(domainCalls.length, 4);
+  for (const args of domainCalls.slice(1)) {
+    assert.ok(args.includes('USERNAME eq 公司(总部)\\User（示例）'), `missing domain-qualified filter: ${JSON.stringify(args)}`);
+  }
+
+  // 4. requireUser: true with whitespace-only USERDOMAIN narrows on the bare username
+  const bareCalls = [];
+  const bareWriters = listWindowsCredentialWriters({
+    requireUser: true,
+    env: { USERNAME: '测试用户', USERDOMAIN: '   ' },
+    runCommand: (_cmd, args) => {
+      bareCalls.push(args);
+      assertNeverUnscoped(args);
+      if (!args.includes('/FI')) return { status: 0, stdout: processes };
+      if (args.includes('IMAGENAME eq Antigravity.exe')) {
+        return { status: 0, stdout: '"Antigravity.exe","1001","Console","1","250,000 K"\r\n' };
+      }
+      return { status: 0, stdout: '信息: 没有运行的任务匹配指定标准。\r\n' };
+    }
+  });
+  assert.deepEqual(bareWriters, [1001]);
+  assert.equal(bareCalls.length, 4);
+  for (const args of bareCalls.slice(1)) assert.ok(args.includes('USERNAME eq 测试用户'), `missing bare username filter: ${JSON.stringify(args)}`);
+
+  // 5. requireUser: true fails closed on quote/comma without ever issuing an unscoped filter query
+  for (const user of ['bad"user', 'bad,user']) {
+    let calls = 0;
+    assert.throws(() => listWindowsCredentialWriters({
+      requireUser: true,
+      env: { USERNAME: user, USERDOMAIN: '公司(总部)' },
+      runCommand: (_cmd, args) => {
+        calls += 1;
+        assert.deepEqual(args, ['/FO', 'CSV', '/NH'], `unsafe USERNAME ${JSON.stringify(user)} must only hit the initial unfiltered scan`);
+        return { status: 0, stdout: processes };
+      }
+    }), /process-list-unavailable/);
+    assert.equal(calls, 1, `unsafe USERNAME ${JSON.stringify(user)} must fail closed right after the unfiltered scan`);
+  }
 });
 
 test('relaunch-worker lives in lib/ with zero static relative imports and scripts/relaunch-worker.mjs is a thin CLI wrapper', () => {

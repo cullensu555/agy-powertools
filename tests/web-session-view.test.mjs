@@ -68,7 +68,8 @@ test('原统计弹层明确显示截断数量，完整会话不显示提示', ()
   assert.match(notice.children.join(''), /请求明细 1\/600/);
   assert.match(notice.children.join(''), /全会话费用、Token 和模型汇总不受影响/);
   assert.match(source, /h\(SessionDetailNotice, \{ data: liveData \}\)/);
-  assert.match(source, /idx: \(liveData\?\.requestRange\?\.start \|\| 0\) \+ i \+ 1/);
+  // 上游用 r.requestIndex 优先、i+1 兜底，比按分页起点推算更准确（分页/筛选下都成立）。
+  assert.match(source, /idx: Number\.isInteger\(r\?\.requestIndex\) && r\.requestIndex > 0 \? r\.requestIndex : i \+ 1/);
 });
 
 function originalUi() {
@@ -77,9 +78,12 @@ function originalUi() {
     options: { toolDetails: true, language: 'zh-CN' }, uiText: zh => zh,
     duration: value => `${value}ms`, tokens: String, moneyText: String });
   const completed = source.slice(source.indexOf('    const completed = iso =>'), source.indexOf('    const row =', source.indexOf('    const completed = iso =>')));
+  // 上游把 turn* 辅助（工具计数/身份键/详情键）提到 Completion 片段之外，单独执行片段时要一并带上。
+  const identity = source.slice(source.indexOf('    const turnToolCount = t =>'), source.indexOf('    const loadTurnToolDetails'));
   const completion = source.slice(source.indexOf('    function ToolDetails('), source.indexOf('    function ResponseActions('));
   const meta = source.slice(source.indexOf('    function ResponseTurnMeta('), source.indexOf('    function MessageEdit('));
-  vm.runInContext(`${completed}\n${completion}\n${meta}`, context);
+  const routing = source.slice(source.indexOf('    function resolveRoutingInfo('), source.indexOf('    const turnValueSig'));
+  vm.runInContext(`${identity}\n${routing}\n${completed}\n${completion}\n${meta}`, context);
   return context;
 }
 
@@ -165,11 +169,24 @@ for (const mode of ['local', 'remote']) {
     assert.doesNotThrow(() => ui.Completion({ turn, tooltipOnly: false, tooltipId: 'fixture-tip' }));
     assert.doesNotThrow(() => ui.ToolDetails({ turn }));
     const completion = ui.Completion({ turn, tooltipOnly: false, tooltipId: 'fixture-tip' });
-    assert.equal(completion.children[0].props.dataTestId, 'agy-completion-tools-toggle');
-    assert.equal(completion.children[0].children[0].type, ui.ToolDetails);
+    // 上游把内容包进一层 Fragment/div，节点深度会随版本变化，这里按「找到那个 toggle」来断言，
+    // 而不是写死 children[0] 的层级。
+    const findNode = (node, test) => {
+      if (!node || typeof node !== 'object') return null;
+      if (test(node)) return node;
+      for (const child of node.children || []) {
+        const hit = findNode(child, test);
+        if (hit) return hit;
+      }
+      return null;
+    };
+    const toggle = findNode(completion, node => node.props?.dataTestId === 'agy-completion-tools-toggle');
+    assert.ok(toggle, '应存在 agy-completion-tools-toggle');
+    assert.equal(toggle.children[0].type, ui.ToolDetails);
     assert.equal(ui.ToolDetails({ turn }).children[0].props.trigger, '文件读取 (1)');
-    assert.match(completion.children[1].children[0], /完成于/);
-    assert.doesNotMatch(completion.children[1].children[0], /Invalid Date/);
+    const tipText = findNode(completion, node => typeof node.children?.[0] === 'string' && /完成于/.test(node.children[0]));
+    assert.ok(tipText, '应显示完成时间');
+    assert.doesNotMatch(JSON.stringify(completion), /Invalid Date/);
     const meta = ui.ResponseTurnMeta({ turn });
     assert.match(meta.props['data-pt-tip'], /fixture-model/);
     assert.match(meta.props['data-pt-tip'], /200/);
@@ -214,12 +231,22 @@ test('progress 只允许枚举状态与数值，缺失数组亦有安全默认�
   assert.equal(webSessionView({ progress: { status: 'running', phaseElapsedMs: 2000 } }, 10000).progress.phaseStartedAtMs, 8000);
 });
 
-function progressTree(progress) {
-  const R = { createElement: (type, props, ...children) => ({ type, props: props || {}, children }), useSyncExternalStore: (_, snapshot) => snapshot() };
+function progressTree(progress, { trailOpen = false } = {}) {
+  // 上游把最近活动默认折叠成一行汇总；要断言逐条 label 需要展开。
+  let openState = trailOpen;
+  const R = {
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+    useSyncExternalStore: (_, snapshot) => snapshot(),
+    useState: initial => {
+      const value = typeof initial === 'function' ? initial() : initial;
+      if (value === false && initial === false) return [openState, next => { openState = next; }];
+      return [value, () => {}];
+    }
+  };
   const context = vm.createContext({ React: R, dq: 'icon', document: { createElement: () => ({ dataset: {}, remove() {} }), head: { append() {} } } });
   vm.runInContext(readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8'), context);
   return context.__agyPanels({ t: v => v, options: () => ({ progress: true, language: 'zh-CN' }),
-    state: () => ({ progress }), subscribe: () => () => {}, revision: () => 0 }).Progress();
+    state: () => ({ progress, trailOpen }), subscribe: () => () => {}, revision: () => 0 }).Progress();
 }
 
 function treeText(node) {
@@ -261,7 +288,7 @@ test('工具安全类别、序号、有限非负耗时及最近活动都不透�
   assert.equal(turn.toolCalls[1].detailTitle, '耗时 12.5 毫秒（详情已隐藏）');
   assert.equal(result.progress.recentActivity.length, 4); assert.equal(result.progress.recentActivity[0].label, '文件修改 3');
   assert.equal(result.progress.recentActivity[0].status, 'recorded');
-  assert.match(treeText(progressTree({ ...result.progress, status: 'complete' })), /文件修改 3/);
+  assert.match(treeText(progressTree({ ...result.progress, status: 'complete' }, { trailOpen: true })), /文件修改 3/);
   assert.doesNotMatch(JSON.stringify(result), /private|toolName|ordinal/);
   const confused = webSessionView({ turns: [{ toolCalls: [{ groupKey: ['reads'], durationMs: { private: true } }] }] });
   assert.equal(confused.turns[0].toolCalls[0].groupKey, 'other');
