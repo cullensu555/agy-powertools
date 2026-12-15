@@ -318,6 +318,11 @@ Les extensions ci-dessous sont maintenues et publiées indépendamment par des a
 
 ## Historique des versions
 
+### v2.20.9
+
+**Correctif de compatibilité (important)**
+- **Prise en charge d'Antigravity 2.41** : corrige la disparition totale de l'interface Powertools après la mise à jour vers Antigravity 2.41. Le reconditionnement de la 2.41 a renommé un composant d'infobulle interne ; le plugin le cherchait sous son ancien nom, ne l'a pas trouvé et a abandonné le chargement. Les deux noms sont désormais acceptés.
+
 ### v2.20.8
 
 **Corrections**

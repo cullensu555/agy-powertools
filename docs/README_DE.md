@@ -318,6 +318,11 @@ Die folgenden Erweiterungen werden unabhängig von Community-Autoren gepflegt un
 
 ## Changelog
 
+### v2.20.9
+
+**Kompatibilitätskorrektur (wichtig)**
+- **Unterstützung für Antigravity 2.41**: Behebt, dass die Powertools-Oberfläche nach dem Update auf Antigravity 2.41 komplett verschwindet. Durch das Neupacken in 2.41 wurde eine interne Tooltip-Komponente umbenannt; das Plugin suchte den alten Namen, fand nichts und brach das Laden ab. Beide Namen werden jetzt akzeptiert.
+
 ### v2.20.8
 
 **Behoben**

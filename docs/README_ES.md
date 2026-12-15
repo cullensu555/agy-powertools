@@ -318,6 +318,11 @@ Las extensiones siguientes son mantenidas y publicadas de forma independiente po
 
 ## Registro de cambios
 
+### v2.20.9
+
+**Corrección de compatibilidad (importante)**
+- **Soporte de Antigravity 2.41**: corrige la desaparición total de la interfaz de Powertools tras actualizar a Antigravity 2.41. El reempaquetado de la 2.41 renombró un componente interno de tooltip; el plugin lo buscaba por el nombre antiguo, no lo encontró y dejó de cargar. Ahora acepta ambos nombres.
+
 ### v2.20.8
 
 **Correcciones**

@@ -287,6 +287,11 @@ The extensions listed below are maintained and distributed independently by comm
 
 ## Changelog
 
+### v2.20.9
+
+**Compatibility fix (important)**
+- **Antigravity 2.41 support**: Fixes Powertools UI disappearing entirely after upgrading to Antigravity 2.41. 2.41's repackaging renamed an internal tooltip component; the plugin looked for the old name, failed to find it and gave up loading altogether. Both names are now accepted.
+
 ### v2.20.8
 
 **Fixed**

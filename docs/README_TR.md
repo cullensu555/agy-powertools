@@ -318,6 +318,11 @@ Aşağıdaki uzantılar topluluk yazarları tarafından bağımsız olarak geli�
 
 ## Sürüm Notları
 
+### v2.20.9
+
+**Uyumluluk düzeltmesi (önemli)**
+- **Antigravity 2.41 desteği**: Antigravity 2.41'e güncelledikten sonra Powertools arayüzünün tamamen kaybolmasını düzeltir. 2.41 yeniden paketlenirken dahili bir ipucu bileşeninin adı değişti; eklenti eski adla aradı, bulamadı ve yüklemeyi bıraktı. Artık iki ad da kabul ediliyor.
+
 ### v2.20.8
 
 **Düzeltmeler**

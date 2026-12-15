@@ -318,6 +318,11 @@ Các tiện ích dưới đây do tác giả cộng đồng duy trì và phát h
 
 ## Lịch sử phiên bản
 
+### v2.20.9
+
+**Sửa tương thích (quan trọng)**
+- **Hỗ trợ Antigravity 2.41**: sửa lỗi giao diện Powertools biến mất hoàn toàn sau khi nâng cấp lên Antigravity 2.41. Bản 2.41 khi đóng gói lại đã đổi tên một thành phần tooltip nội bộ; plugin tìm theo tên cũ, không thấy và dừng tải. Giờ đã chấp nhận cả hai tên.
+
 ### v2.20.8
 
 **Đã sửa**
