@@ -5,9 +5,9 @@
   <p>13 ngôn ngữ giao diện, thống kê ngữ cảnh và mức sử dụng, chuyển đổi nhiều tài khoản, ước tính hạn mức, proxy không cần TUN, đồng bộ đa thiết bị, hỗ trợ SSH và WSL2, tác nhân phụ mô hình bên thứ ba</p>
   <!-- plugin-badges:start -->
   <p>
-    <a href="https://github.com/WhiteBr1ck/agy-powertools/releases"><img src="https://img.shields.io/github/v/release/WhiteBr1ck/agy-powertools?label=Release&color=2563eb" height="20" alt="Release" /></a>
-    <a href="https://github.com/WhiteBr1ck/agy-powertools/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/WhiteBr1ck/agy-powertools/ci.yml?label=CI" height="20" alt="CI" /></a>
-    <a href="../LICENSE"><img src="https://img.shields.io/github/license/WhiteBr1ck/agy-powertools?label=License&color=16a34a" height="20" alt="MIT License" /></a>
+    <a href="https://github.com/cullensu555/agy-powertools/releases"><img src="https://img.shields.io/github/v/release/cullensu555/agy-powertools?label=Release&color=2563eb" height="20" alt="Release" /></a>
+    <a href="https://github.com/cullensu555/agy-powertools/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/cullensu555/agy-powertools/ci.yml?label=CI" height="20" alt="CI" /></a>
+    <a href="../LICENSE"><img src="https://img.shields.io/github/license/cullensu555/agy-powertools?label=License&color=16a34a" height="20" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/Antigravity-2.33--2.40%2B-0f172a" height="20" alt="Antigravity 2.33-2.40+" />
     <img src="https://img.shields.io/badge/Node.js-%3E%3D22.13-339933" height="20" alt="Node.js >= 22.13" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20WSL2-475569" height="20" alt="Platform" />
@@ -178,13 +178,13 @@ Các tính năng sau từ `v2.20.0-beta.x` hiện đã có trong bản `v2.20.0`
 
 Gửi lời nhắc sau cho Antigravity hoặc một coding agent cục bộ khác:
 
-> Hãy cài đặt Agy Powertools từ https://github.com/WhiteBr1ck/agy-powertools . Đọc trước README_EN.md và docs/INSTALL_AGENT.md, sau đó chạy trình cài đặt thống nhất do dự án cung cấp bằng Node.js cục bộ hoặc runtime đi kèm của Antigravity. Giữ nguyên tất cả plugin khác, cài đặt tài khoản và lịch sử trò chuyện, không đóng cưỡng bức ứng dụng đang chạy. Kiểm tra phiên bản sau khi cài và nhắc tôi nếu cần khởi động lại ứng dụng.
+> Hãy cài đặt Agy Powertools từ https://github.com/cullensu555/agy-powertools . Đọc trước README_EN.md và docs/INSTALL_AGENT.md, sau đó chạy trình cài đặt thống nhất do dự án cung cấp bằng Node.js cục bộ hoặc runtime đi kèm của Antigravity. Giữ nguyên tất cả plugin khác, cài đặt tài khoản và lịch sử trò chuyện, không đóng cưỡng bức ứng dụng đang chạy. Kiểm tra phiên bản sau khi cài và nhắc tôi nếu cần khởi động lại ứng dụng.
 
 Xem chi tiết tại [Hướng dẫn cài đặt cho Agent](INSTALL_AGENT.md).
 
 ### Cách 2: Cài đặt qua dòng lệnh
 
-Tải và giải nén bản ZIP mới nhất từ [Releases](https://github.com/WhiteBr1ck/agy-powertools/releases) (hoặc clone kho lưu trữ này), rồi chạy:
+Tải và giải nén bản ZIP mới nhất từ [Releases](https://github.com/cullensu555/agy-powertools/releases) (hoặc clone kho lưu trữ này), rồi chạy:
 
 ```powershell
 # Windows (PowerShell)
@@ -471,5 +471,5 @@ Các tiện ích dưới đây do tác giả cộng đồng duy trì và phát h
 ## Giấy phép và liên kết
 
 - **Giấy phép**: [MIT License](../LICENSE)
-- **Báo lỗi**: [GitHub Issues](https://github.com/WhiteBr1ck/agy-powertools/issues) (vui lòng kèm hệ điều hành, phiên bản Antigravity và phiên bản plugin)
+- **Báo lỗi**: [GitHub Issues](https://github.com/cullensu555/agy-powertools/issues) (vui lòng kèm hệ điều hành, phiên bản Antigravity và phiên bản plugin)
 - **Cộng đồng**: [LINUX DO](https://linux.do/)

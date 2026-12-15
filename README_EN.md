@@ -179,7 +179,7 @@ Reinstalling keeps your saved settings and does not force-close Antigravity. Res
 > **Upgrading from v2.17.3 or earlier**: Because `v2.18.0+` introduced a top-level `mcp_config.json`, older local updaters reject in-app hot updates. Copy and send the prompt below to your Agent for a one-time overwrite upgrade (keeps all settings, accounts, and chat history; see [#193](https://github.com/WhiteBr1ck/agy-powertools/issues/193)). Cross-version validation and banner dismissal are permanently fixed in `v2.19.1+`:
 >
 > ```text
-> Please overwrite-upgrade Agy Powertools to the latest version from https://github.com/WhiteBr1ck/agy-powertools . Read README_EN.md and docs/INSTALL_AGENT.md first, run the unified installer without force-closing Antigravity, preserve all existing settings, accounts, and chats, verify the installed version, and remind me to restart.
+> Please overwrite-upgrade Agy Powertools to the latest version from https://github.com/cullensu555/agy-powertools . Read README_EN.md and docs/INSTALL_AGENT.md first, run the unified installer without force-closing Antigravity, preserve all existing settings, accounts, and chats, verify the installed version, and remind me to restart.
 > ```
 >
 > Prefer a manual upgrade? Run `install.ps1` / `install.sh` above to overwrite-install once.
@@ -534,5 +534,5 @@ The extensions listed below are maintained and distributed independently by comm
 ## License & Links
 
 - **License**: [MIT License](LICENSE) (custom date-range calendar adapted from HextaUI using `react-day-picker` and `date-fns`; see [lib/vendor/NOTICE.txt](lib/vendor/NOTICE.txt))
-- **Issues**: [GitHub Issues](https://github.com/WhiteBr1ck/agy-powertools/issues) (please include OS, Antigravity version, and plugin version)
+- **Issues**: [GitHub Issues](https://github.com/cullensu555/agy-powertools/issues) (please include OS, Antigravity version, and plugin version)
 - **Community**: [LINUX DO](https://linux.do/)
