@@ -318,6 +318,17 @@ Les extensions ci-dessous sont maintenues et publiées indépendamment par des a
 
 ## Historique des versions
 
+### v2.20.8
+
+**Corrections**
+- **Interface Powertools absente sur le web** : corrige l'absence totale de l'entrée et du panneau Powertools dans l'accès web sur Antigravity 2.40. Le web n'a pas de canal de débogage comme le bureau et ne peut pas lire les symboles natifs enfermés dans la closure ; la passerelle injecte désormais une exportation de portée en relayant `/main.js`, rétablissant l'interface.
+- **« Connexion interrompue » sur le web** : corrige le message « Connexion interrompue » dans les paramètres et les cartes de données bloquées sur des squelettes — la couche de transport des requêtes web n'était jamais montée.
+- **Erreur de traduction de la pensée** : corrige le message rouge « method is not defined » affiché sous le texte traduit.
+- **Injection manquante intermittente** : corrige l'absence occasionnelle du script Powertools à l'ouverture de la page d'accueil ; deux journaux de diagnostic ont été ajoutés.
+
+**Ajouts**
+- **Le web suit le réglage bureau « déplier les blocs de réflexion par défaut »** : une fois activé sur le bureau, le web déplie automatiquement les blocs de réflexion, sans configuration séparée.
+
 ### v2.20.7
 
 **Correctif de compatibilité (important)**

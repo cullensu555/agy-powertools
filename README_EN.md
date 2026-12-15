@@ -287,6 +287,17 @@ The extensions listed below are maintained and distributed independently by comm
 
 ## Changelog
 
+### v2.20.8
+
+**Fixed**
+- **Powertools UI missing on the web**: Fixes the Powertools entry and panel not appearing at all in web access on Antigravity 2.40. The web side has no desktop debug channel and cannot read the native component symbols inside the closure; the gateway now injects a scope export while proxying `/main.js`, restoring the UI.
+- **"Connection interrupted" on the web**: Fixes the settings page showing "Connection interrupted" and the data cards staying on skeleton screens — the web request transport was never wired up.
+- **Thinking translation error**: Fixes the red "method is not defined" shown under translated text on the web.
+- **Intermittent missing injection**: Fixes the Powertools script occasionally not being injected on the home page; two diagnostic logs were added to help pinpoint it.
+
+**Added**
+- **Web now follows the desktop "expand thinking blocks by default" setting**: when enabled in desktop settings, the web view expands thinking blocks automatically with no separate configuration.
+
 ### v2.20.7
 
 **Compatibility fix (important)**

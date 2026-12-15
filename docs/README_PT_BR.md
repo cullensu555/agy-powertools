@@ -318,6 +318,17 @@ As extensões abaixo são mantidas e publicadas de forma independente por autore
 
 ## Registro de alterações
 
+### v2.20.8
+
+**Correções**
+- **Interface do Powertools ausente na web**: corrige a ausência total do item e do painel Powertools no acesso web no Antigravity 2.40. A web não tem canal de depuração como o desktop e não consegue ler os símbolos nativos dentro da closure; agora o gateway injeta uma exportação de escopo ao encaminhar `/main.js`, restaurando a interface.
+- **"Conexão interrompida" na web**: corrige o aviso "Conexão interrompida" nas configurações e os cartões de dados parados em esqueletos — a camada de transporte de requisições web nunca havia sido montada.
+- **Erro na tradução do raciocínio**: corrige a mensagem vermelha "method is not defined" sob o texto traduzido.
+- **Injeção ausente intermitente**: corrige a ausência ocasional do script do Powertools ao carregar a página inicial; foram adicionados dois logs de diagnóstico.
+
+**Novidades**
+- **A web segue a configuração do desktop "expandir blocos de raciocínio por padrão"**: ao ativar no desktop, a web expande automaticamente os blocos de raciocínio, sem configuração separada.
+
 ### v2.20.7
 
 **Correção de compatibilidade (importante)**

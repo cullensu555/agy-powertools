@@ -318,6 +318,17 @@ Aşağıdaki uzantılar topluluk yazarları tarafından bağımsız olarak geli�
 
 ## Sürüm Notları
 
+### v2.20.8
+
+**Düzeltmeler**
+- **Web'de Powertools arayüzü kaybolması**: Antigravity 2.40'ta web erişiminde Powertools girişinin ve panelinin hiç görünmemesi sorununu düzeltir. Web tarafında masaüstü gibi hata ayıklama kanalı yoktur ve closure içindeki yerel bileşen sembollerini okuyamaz; artık geçit `/main.js` yönlendirilirken kapsam dışa aktarımı ekler ve arayüzü geri getirir.
+- **Web'de "Bağlantı kesildi"**: ayarlar sayfasında "Bağlantı kesildi" uyarısını ve veri kartlarının iskelet görünümünde kalmasını düzeltir — web istek aktarım katmanı hiç bağlanmamıştı.
+- **Düşünme çevirisi hatası**: çevrilmiş metnin altında kırmızı "method is not defined" mesajını düzeltir.
+- **Aralıklı enjeksiyon eksikliği**: ana sayfa yüklendiğinde Powertools betiğinin ara sıra enjekte edilmemesini düzeltir; iki tanılama günlüğü eklendi.
+
+**Yeni**
+- **Web, masaüstünün "düşünme bloklarını varsayılan olarak aç" ayarını izler**: masaüstünde açıldığında web de ayrı bir yapılandırma olmadan otomatik olarak açar.
+
 ### v2.20.7
 
 **Uyumluluk düzeltmesi (önemli)**

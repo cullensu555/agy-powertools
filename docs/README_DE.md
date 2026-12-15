@@ -318,6 +318,17 @@ Die folgenden Erweiterungen werden unabhängig von Community-Autoren gepflegt un
 
 ## Changelog
 
+### v2.20.8
+
+**Behoben**
+- **Powertools-Oberfläche im Web fehlt**: Behebt, dass Einstieg und Panel von Powertools im Web-Zugriff unter Antigravity 2.40 gar nicht erscheinen. Die Web-Seite hat keinen Debug-Kanal wie der Desktop und kann die nativen Komponenten-Symbole in der Closure nicht lesen; das Gateway injiziert nun beim Weiterleiten von `/main.js` einen Scope-Export und stellt die Oberfläche wieder her.
+- **„Verbindung unterbrochen" im Web**: Behebt die Meldung „Verbindung unterbrochen" in den Einstellungen und die auf Skelettansichten stehenbleibenden Datenkarten — die Web-Transportschicht für Anfragen war nie eingebunden.
+- **Fehler bei der Denkprozess-Übersetzung**: Behebt das rote „method is not defined" unter übersetztem Text im Web.
+- **Zeitweise fehlende Injektion**: Behebt, dass das Powertools-Skript auf der Startseite gelegentlich nicht injiziert wird; zwei Diagnoseprotokolle wurden ergänzt.
+
+**Neu**
+- **Web folgt der Desktop-Einstellung „Denkblöcke standardmäßig ausklappen"**: Wird sie am Desktop aktiviert, klappt das Web die Denkblöcke automatisch aus, ohne separate Konfiguration.
+
 ### v2.20.7
 
 **Kompatibilitätskorrektur (wichtig)**

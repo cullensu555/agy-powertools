@@ -318,6 +318,17 @@ Các tiện ích dưới đây do tác giả cộng đồng duy trì và phát h
 
 ## Lịch sử phiên bản
 
+### v2.20.8
+
+**Đã sửa**
+- **Giao diện Powertools biến mất trên web**: sửa lỗi mục vào và bảng điều khiển Powertools hoàn toàn không xuất hiện trong truy cập web trên Antigravity 2.40. Phía web không có kênh gỡ lỗi như trên máy tính và không thể đọc ký hiệu thành phần gốc bên trong closure; giờ đây gateway chèn xuất phạm vi khi chuyển tiếp `/main.js`, khôi phục giao diện.
+- **"Kết nối bị ngắt" trên web**: sửa lỗi trang cài đặt hiển thị "Kết nối bị ngắt" và các thẻ dữ liệu kẹt ở khung xương — lớp truyền yêu cầu phía web trước đây chưa được lắp.
+- **Lỗi dịch quá trình suy nghĩ**: sửa thông báo đỏ "method is not defined" dưới nội dung đã dịch.
+- **Thiếu chèn không liên tục**: sửa lỗi đôi khi không chèn script Powertools khi tải trang chủ; đã thêm hai nhật ký chẩn đoán.
+
+**Thêm mới**
+- **Web theo cài đặt "mở khối suy nghĩ theo mặc định" của máy tính**: khi bật trên máy tính, web tự động mở các khối suy nghĩ mà không cần cấu hình riêng.
+
 ### v2.20.7
 
 **Sửa lỗi tương thích (quan trọng)**
