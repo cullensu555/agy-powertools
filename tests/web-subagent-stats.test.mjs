@@ -38,7 +38,7 @@ const batch = { id: 1, method: 'subagents.stats', conversationIds: ['fixture-wor
 
 test('子代理请求兼容原 UI 64 项批量、去重和空列表，拒绝越界与覆盖参数', () => {
   const source = readFileSync(new URL('../lib/native-ui.js', import.meta.url), 'utf8');
-  assert.ok(source.includes("request('subagents.stats', { conversationIds: batch })"));
+  assert.match(source, /request\('subagents\.stats',\s*\{\s*conversationIds:\s*batch\b/);
   assert.deepEqual(validateWebHostRequest(batch), { id: 1, method: 'subagents.stats', conversationIds: ['fixture-worker'] });
   assert.equal(validateWebHostRequest({ ...batch, conversationIds: Array(64).fill('fixture-worker') }).conversationIds.length, 1);
   assert.deepEqual(validateWebHostRequest({ ...batch, conversationIds: [] }).conversationIds, []);

@@ -107,16 +107,19 @@ test('Issue #417 native-client: per-session context limits override only matchin
   assert.equal(adapter.getSessionContextLimit('conv-a'), 0);
   assert.equal(ctx.sjc, origResolve);
 
-  // Hydrate validates entries and rejects invalid limits cleanly
+  // Hydrate validates entries and rejects invalid limits cleanly (including 400K preset from Issue #780)
   adapter.hydrateSessionContextLimits([
     ['conv-x', 256000],
+    ['conv-400', 400000],
     ['conv-y', { limit: 1000000 }],
     ['conv-bad', 123456],
     ['', 500000]
   ]);
   assert.equal(adapter.getSessionContextLimit('conv-x'), 256000);
+  assert.equal(adapter.getSessionContextLimit('conv-400'), 400000);
   assert.equal(adapter.getSessionContextLimit('conv-y'), 1000000);
   assert.equal(adapter.getSessionContextLimit('conv-bad'), 0);
+  assert.equal(ctx.sjc({ cascadeId: 'conv-400' }).checkpointConfig.maxTokenLimit, 400000);
   assert.throws(() => adapter.setSessionContextLimit('conv-a', 999999), /不支持的上下文上限/);
 
   adapter.dispose();
@@ -320,6 +323,12 @@ test('Issue #417 native-ui: ContextDetails segmented capsule, composer badge, LR
   assert.equal(collectText(ringTree).includes('全局 (256K)'), true);
   assert.equal(FORBIDDEN_DOTS.test(collectText(ringTree)), false);
 
+  // Verify 400K preset button exists and works (Issue #780)
+  const btn400k = findAll(ringTree, n => n.props?.['data-testid'] === 'agy-session-context-limit-400k')[0];
+  assert.ok(btn400k, '400K session context target button should be rendered');
+  btn400k.props.onClick();
+  assert.deepEqual(sessionLimitCalls.at(-1), ['conv-main', 400000]);
+
   // Click 500K override button: updates adapter + localStorage, keeps composer ring & breakdown stable (no layout jump), shows neutral hint
   const btn500k = findAll(ringTree, n => n.props?.['data-testid'] === 'agy-session-context-limit-500k')[0];
   assert.ok(btn500k);
@@ -362,7 +371,7 @@ test('Issue #417 native-ui: ContextDetails segmented capsule, composer badge, LR
   slotKey = 'blank'; hIdx = 0;
   const blankTree = expand(ctx.React.createElement(ContextDetails, { data: { contextWindow: { usedTokens: 0 } }, isSubagent: false }));
   const blankBtns = findAll(blankTree, n => String(n.props?.['data-testid'] || '').startsWith('agy-session-context-limit-') && n.type === 'button');
-  assert.equal(blankBtns.length, 4);
+  assert.equal(blankBtns.length, 5);
   assert.ok(blankBtns.every(b => b.props.disabled === true));
   assert.match(collectText(blankTree), /发送首条消息后可设置/);
 
@@ -516,7 +525,7 @@ test('Issue #417 localization parity across all 13 languages without forbidden m
     ['发送首条消息后可设置', 'Send first message to set'],
     ['下次发消息生效', 'Applies on next message'],
     ['跟随全局设置', 'Follows global setting'],
-    ['全局 (默认)', 'Global (Auto)'],
+    ['全局 (默认)', 'Global (Default)'],
     ['全局', 'Global'],
     ['单会话上下文切换', 'Per-session context target'],
     ['在输入框上下文圆环浮窗中显示当前会话上限切换器，可单独覆盖全局目标且不影响后台任务。', 'Show a per-session context target switcher inside the composer context ring popover without affecting background tasks.']

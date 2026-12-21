@@ -26,6 +26,7 @@ import {
   scheduleRelaunchWithDebugPort,
   verifyRelaunchStarted,
   isRemoteSshEnvironment,
+  hasMacDesktopAncestor,
   MAC_DIRECT_LAUNCHER_BUNDLE_ID,
   MAC_DIRECT_LAUNCHER_NAME,
   resolveLocalFilePath,
@@ -276,6 +277,78 @@ test('Windows .lnk shortcuts targeting Antigravity.exe are updated and restored 
     const restored = restoreLaunchers({ home, dataDir, platform: 'win32', sandbox: true });
     assert.deepEqual(restored.restored, [agyLnk]);
     assert.equal(readArgs(agyLnk), '--wsl-distro=Ubuntu');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Linux 2.42.0 antigravity-app executable and desktop entry are discovered', () => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-linux-app-'));
+  try {
+    const appRoot = join(root, 'Antigravity');
+    const binDir = join(appRoot, 'resources', 'bin');
+    mkdirSync(binDir, { recursive: true });
+    const exe = join(appRoot, 'antigravity-app'), lsExe = join(binDir, 'language_server_linux_x64');
+    writeFileSync(exe, ''); writeFileSync(lsExe, '');
+    assert.equal(resolveAntigravityExecutable({ platform: 'linux', env: { ANTIGRAVITY_AGENTAPI_EXE: lsExe }, home: root, execPath: '' }), exe);
+    assert.equal(resolveAntigravityExecutable({ platform: 'linux', env: {}, home: root, execPath: exe }), exe);
+
+    const home = join(root, 'home'), dataDir = join(root, 'data'), sysApps = join(root, 'sys-apps');
+    mkdirSync(sysApps, { recursive: true });
+    writeFileSync(join(sysApps, 'antigravity-app.desktop'), `[Desktop Entry]\nExec="${exe}" %U\n`);
+    const created = configureLaunchers({ home, dataDir, platform: 'linux', sandbox: true, systemApplicationsDir: sysApps });
+    const userApps = join(home, '.local', 'share', 'applications');
+    const userFile = join(userApps, 'antigravity-app.desktop');
+    assert.deepEqual(created.updated, [userFile]);
+    assert.equal(readFileSync(userFile, 'utf8'), `[Desktop Entry]\nExec="${exe}" --remote-debugging-port=0 %U\n`);
+    restoreLaunchers({ home, dataDir, platform: 'linux', sandbox: true });
+    assert.equal(existsSync(userFile), false);
+
+    // Fallback restore without launcher-state.json unpatches both antigravity-app.desktop and antigravity.desktop without duplicates.
+    const legacyUserFile = join(userApps, 'antigravity.desktop');
+    mkdirSync(userApps, { recursive: true });
+    writeFileSync(userFile, `[Desktop Entry]\nExec="${exe}" --remote-debugging-port=0 %U\n`);
+    writeFileSync(legacyUserFile, `[Desktop Entry]\nExec="/opt/Antigravity/antigravity" --remote-debugging-port=0 %U\n`);
+    const fallbackRestored = restoreLaunchers({ home, dataDir, platform: 'linux', sandbox: true });
+    assert.deepEqual(fallbackRestored.restored, [userFile, legacyUserFile]);
+    assert.equal(readFileSync(userFile, 'utf8'), `[Desktop Entry]\nExec="${exe}" %U\n`);
+    assert.equal(readFileSync(legacyUserFile, 'utf8'), `[Desktop Entry]\nExec="/opt/Antigravity/antigravity" %U\n`);
+
+    // Duplicate entries in state.desktopEntries are deduplicated on restore.
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(userFile, `[Desktop Entry]\nExec="${exe}" --remote-debugging-port=0 %U\n`);
+    writeFileSync(join(dataDir, 'launcher-state.json'), JSON.stringify({
+      desktopEntries: [
+        { path: userFile, mode: 'patched' },
+        { path: userFile, mode: 'patched' }
+      ]
+    }));
+    const dedupedRestored = restoreLaunchers({ home, dataDir, platform: 'linux', sandbox: true });
+    assert.deepEqual(dedupedRestored.restored, [userFile]);
+    assert.equal(readFileSync(userFile, 'utf8'), `[Desktop Entry]\nExec="${exe}" %U\n`);
+
+    // discoverOpenWithApps recognizes antigravity-app in standard paths and PATH, while keeping legacy antigravity fallback.
+    const appFromUsrBin = discoverOpenWithApps({
+      platform: 'linux', env: { PATH: '' }, home: '/mock/home',
+      exists: p => p === '/usr/bin/antigravity-app' || p === '/usr/bin/antigravity',
+      readdir: () => []
+    }).find(a => a.id === 'antigravity');
+    assert.equal(appFromUsrBin?.command, '/usr/bin/antigravity-app');
+
+    const pathAppBin = join('/mock/bin', 'antigravity-app');
+    const appFromPath = discoverOpenWithApps({
+      platform: 'linux', env: { PATH: '/mock/bin' }, home: '/mock/home',
+      exists: p => p === pathAppBin,
+      readdir: () => []
+    }).find(a => a.id === 'antigravity');
+    assert.equal(appFromPath?.command, pathAppBin);
+
+    const legacyFromUsrBin = discoverOpenWithApps({
+      platform: 'linux', env: { PATH: '' }, home: '/mock/home',
+      exists: p => p === '/usr/bin/antigravity',
+      readdir: () => []
+    }).find(a => a.id === 'antigravity');
+    assert.equal(legacyFromUsrBin?.command, '/usr/bin/antigravity');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -745,7 +818,7 @@ test('openLocalFile dispatches platform commands and blocks runnable Windows fil
     await openLocalFile(pathToFileURL(doc).href, { action: 'reveal', platform: 'win32', spawnProcess: fakeSpawn });
     await openLocalFile(pathToFileURL(commaFile).href, { action: 'reveal', platform: 'win32', spawnProcess: fakeSpawn });
     await openLocalFile(pathToFileURL(doc).href, { action: 'reveal', platform: 'darwin', spawnProcess: fakeSpawn });
-    await openLocalFile(pathToFileURL(doc).href, { action: 'reveal', platform: 'linux', spawnProcess: fakeSpawn });
+    await openLocalFile(pathToFileURL(doc).href, { action: 'reveal', platform: 'linux', env: {}, spawnProcess: fakeSpawn });
     await openLocalFile(pathToFileURL(script).href, { action: 'reveal', platform: 'win32', spawnProcess: fakeSpawn });
 
     assert.deepEqual(calls[0], { cmd: 'explorer.exe', args: [doc], opts: { detached: true, stdio: 'ignore' } });
@@ -909,6 +982,30 @@ test('isRemoteSshEnvironment detects headless SSH remote hosts without false pos
   assert.equal(isRemoteSshEnvironment({ platform: 'win32', env: { SSH_CONNECTION: '1.2.3.4 22' } }), false);
   const html = renderAuxPaneHtml({ version: '2.12.8', language: 'zh-CN' });
   assert.ok(html.includes('当前处于 SSH 远端模式'));
+});
+
+test('macOS desktop ancestry distinguishes inherited SSH variables from remote hosts', () => {
+  for (const variable of ['SSH_CONNECTION', 'SSH_CLIENT', 'SSH_TTY']) {
+    const env = { [variable]: 'present' };
+    assert.equal(isRemoteSshEnvironment({ platform: 'darwin', env, desktopAncestor: () => true }), false);
+    assert.equal(isRemoteSshEnvironment({ platform: 'darwin', env, desktopAncestor: () => false }), true);
+    assert.equal(isRemoteSshEnvironment({ platform: 'darwin', env: { ...env, ANTIGRAVITY_VSCODE_HOST: '1' }, desktopAncestor: () => true }), true);
+    assert.equal(isRemoteSshEnvironment({ platform: 'linux', env, desktopAncestor: () => true }), true);
+  }
+  assert.equal(isRemoteSshEnvironment({ platform: 'darwin', env: {}, desktopAncestor: () => { throw Error('unexpected lookup'); } }), false);
+  assert.equal(isRemoteSshEnvironment({ platform: 'darwin', env: { SSH_CLIENT: '1' }, wsl: true, desktopAncestor: () => true }), false);
+});
+
+test('macOS desktop ancestor lookup follows parents and fails closed', () => {
+  const processes = { 10: '9 /some/helper', 9: '1 /Applications/Antigravity.app/Contents/MacOS/Antigravity' };
+  const runPs = (command, args) => ({ status: 0, stdout: processes[args[1]] || '' });
+  assert.equal(hasMacDesktopAncestor({ parentPid: 10, runPs }), true);
+  assert.equal(hasMacDesktopAncestor({ parentPid: 11, runPs }), false);
+  assert.equal(hasMacDesktopAncestor({ parentPid: 10, runPs: () => ({ status: 0, stdout: '10 /other' }) }), false);
+  assert.equal(hasMacDesktopAncestor({ parentPid: 10, runPs: () => ({ status: 0, stdout: '1 /tmp/FakeAntigravity.app/Contents/MacOS/Antigravity' }) }), false);
+  const stdout = '1 /Applications/Antigravity.app/Contents/MacOS/Antigravity';
+  assert.equal(hasMacDesktopAncestor({ parentPid: 10, runPs: () => ({ status: 1, stdout }) }), false);
+  assert.equal(hasMacDesktopAncestor({ parentPid: 10, runPs: () => ({ status: null, error: new Error('timeout'), stdout }) }), false);
 });
 
 test('scheduleRelaunchWithDebugPort reads saved proxy settings across platforms without creating shortcuts', () => {
@@ -2934,4 +3031,39 @@ test('Issues #444 & #453: inspector sidecar timestamps status logs and skips lau
   assert.match(mainSrc, /onStatus:\s*message\s*=>\s*console\.log\(`\[\$\{new Date\(\)\.toISOString\(\)\}\] \$\{message\}`\)/);
   assert.match(mainSrc, /const run = \(\) => \{\s*if \(settings\.get\(\)\.enabled === false\) return;/);
   assert.match(mainSrc, /onMissingDebugPort\(\) \{\s*if \(remoteSsh \|\| everConnectedDebugPort\) return;\s*const current = settings\.get\(\);\s*if \(current\.enabled === false\) return;\s*missingPortPolls\+\+;\s*scheduleHealLaunchers\(\);/);
+});
+
+test('WSL reveal selects files with Explorer and opens directories and drive roots directly', async () => {
+  const calls = [];
+  const options = {
+    action: 'reveal', platform: 'linux', env: { WSL_DISTRO_NAME: 'Ubuntu', PATH: '/untrusted' },
+    readProcMounts: () => 'C: /win/c drvfs rw 0 0',
+    exists: path => !path.endsWith(':12:3'), stat: path => ({ isDirectory: () => path.endsWith('/docs') }),
+    runSpawn: () => ({ status: 1 }),
+    spawnProcess(command, args, opts) {
+      calls.push([command, args, opts.shell]);
+      const child = new EventEmitter();
+      child.unref = () => {};
+      queueMicrotask(() => child.emit('spawn'));
+      return child;
+    }
+  };
+  const unc = String.raw`\\wsl.localhost\Ubuntu\home\dev\资料 #50%.txt`;
+  const result = await openLocalFile('file:///home/dev/资料%20%2350%25.txt:12:3', {
+    ...options, runSpawn: () => ({ status: 0, stdout: unc })
+  });
+  assert.equal(result.path, '/home/dev/资料 #50%.txt');
+  await openLocalFile('file:///mnt/d/a%20b.txt#L42', options);
+  await openLocalFile('file:///win/c/docs', options);
+  await openLocalFile('file:///mnt/d', options);
+  assert.deepEqual(calls, [`/select,${unc}`, '/select,D:\\a b.txt', 'C:\\docs', 'D:\\'].map(arg => [
+    '/win/c/Windows/explorer.exe', [arg], undefined
+  ]));
+  await assert.rejects(openLocalFile('file:///home/dev/a', options), /wslpath/);
+  await assert.rejects(openLocalFile('file:///mnt/d/a', { ...options, exists: p => !p.endsWith('.exe') }), /explorer.exe/);
+  await assert.rejects(openLocalFile('file:///mnt/d/a', { ...options, spawnProcess() {
+    const child = new EventEmitter();
+    queueMicrotask(() => child.emit('error', new Error('EACCES')));
+    return child;
+  } }), /WSL.*EACCES/);
 });

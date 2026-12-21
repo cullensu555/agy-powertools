@@ -1,12 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { renameSync, appendFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
-import { CDP_REPLY_CHUNK_CHARS, STATE_RECENT_SPEED_LIMIT, compactStateForRenderer, pricedSession, sendHostReply, startNativeIntegration } from '../lib/native-host.mjs';
+import { createNativeDeclarationCache } from '../lib/native-cache.mjs';
+import { CDP_REPLY_CHUNK_CHARS, NATIVE_BUNDLE_CHUNK_CHARS, STATE_RECENT_SPEED_LIMIT, compactStateForRenderer, connectCdp, detectLeakedEnvProxyConfig, fetchBundleFromPage, pricedSession, sanitizePollError, sendHostReply, startNativeIntegration } from '../lib/native-host.mjs';
 
 import { DEFAULT_SETTINGS, exportSettingsPayload } from '../lib/settings.mjs';
 
@@ -26,6 +29,8 @@ async function startHost(t, { evaluateProbe, evaluate, platform = process.platfo
   const calls = [];
   const replies = new Map();
   const replyChunks = new Map();
+  const remoteObjects = new Map();
+  let remoteObjectSeq = 0;
   let receive;
   let closed = false;
   let requestId = 0;
@@ -49,7 +54,7 @@ async function startHost(t, { evaluateProbe, evaluate, platform = process.platfo
     ...options,
     onStatus() {},
     discover: options.discover ?? (async () => []),
-    connect: async () => ({
+    connect: options.connect ?? (async () => ({
       socket: { addEventListener() {}, close() { closed = true; } },
       onEvent(fn) { receive = fn; },
       async send(method, params = {}) {
@@ -83,10 +88,27 @@ async function startHost(t, { evaluateProbe, evaluate, platform = process.platfo
           });
           return { result: { value: chunkResult } };
         }
-        if (method === 'Runtime.evaluate' && evaluate) return { result: { value: evaluate(params) } };
+        if (method === 'Runtime.evaluate' && evaluate) {
+          const value = params.awaitPromise ? await evaluate(params) : evaluate(params);
+          if (params.returnByValue === false) {
+            const objectId = `remote-object-${++remoteObjectSeq}`;
+            remoteObjects.set(objectId, value);
+            return { result: { objectId } };
+          }
+          return { result: { value } };
+        }
+        if (method === 'Runtime.callFunctionOn' && remoteObjects.has(params.objectId)) {
+          const fn = runInNewContext(`(${params.functionDeclaration})`);
+          const args = (params.arguments || []).map(arg => arg.value);
+          return { result: { value: fn.apply(remoteObjects.get(params.objectId), args) } };
+        }
+        if (method === 'Runtime.releaseObject') {
+          remoteObjects.delete(params.objectId);
+          return {};
+        }
         return { result: { value: false } };
       }
-    })
+    }))
   });
   t.after(async () => {
     await host();
@@ -99,6 +121,42 @@ async function startHost(t, { evaluateProbe, evaluate, platform = process.platfo
       await receive({ method: 'Runtime.executionContextsCleared' });
       contextId += 1;
       await createContext();
+    }
+  };
+}
+
+function createPageBundleClient({ source = '', status = 200, headers = {}, chunkResult, response } = {}) {
+  const calls = [];
+  const state = { request: null, value: null, released: null };
+  return {
+    calls,
+    state,
+    async send(method, params = {}) {
+      calls.push({ method, params });
+      if (method === 'Runtime.evaluate' && typeof params.expression === 'string' && params.expression.startsWith('fetch(')) {
+        const value = await runInNewContext(params.expression, {
+          TextDecoder,
+          fetch: async (url, init) => {
+            state.request = new Request(url, init);
+            return response ?? new Response(status === 200 ? source : null, { status, headers });
+          }
+        });
+        if (params.returnByValue) return { result: { value } };
+        state.value = value;
+        return { result: { objectId: 'bundle-object-1' } };
+      }
+      if (method === 'Runtime.callFunctionOn') {
+        const fn = runInNewContext(`(${params.functionDeclaration})`);
+        const args = (params.arguments || []).map(arg => arg.value);
+        let value = fn.apply(state.value, args);
+        if (typeof chunkResult === 'function' && Array.isArray(params.arguments)) value = chunkResult(value, params);
+        return { result: { value } };
+      }
+      if (method === 'Runtime.releaseObject') {
+        state.released = params.objectId;
+        return {};
+      }
+      return {};
     }
   };
 }
@@ -206,7 +264,7 @@ test('local state revises cached pricing at UTC midnight and sends settings chan
   assert.equal(parses, 2);
 
   writeFileSync(join(dataDir, 'pricing.json'), JSON.stringify({
-    rates: [{ model: 'gemini-4-argon', input: 7, cache: 0, output: 0 }]
+    rates: [{ model: 'gemini-argon', input: 7, cache: 0, output: 0 }]
   }));
   const newPricing = await state(nextDay.stateRev);
   assert.equal(newPricing.costUsd, 14);
@@ -283,6 +341,278 @@ test('page fallback pins /main.js to the probed Hub and preserves cache validato
   assert.equal(request.mode, 'same-origin');
   assert.equal(request.redirect, 'error');
   assert.equal(request.headers.get('If-None-Match'), '"v1"');
+});
+
+test('fetchBundleFromPage chunked mode reassembles bundles, preserves fetch options, handles surrogate boundaries, and releases the object', async () => {
+  const source = 'ab😀cd😀ef';
+  const page = createPageBundleClient({ source, headers: { etag: '"v1"' } });
+  const result = await fetchBundleFromPage(page, origin, { 'If-None-Match': '"v1"', 'X-Custom': 'ssh-test' }, { chunked: true, chunkChars: 3 });
+  assert.equal(result.status, 200);
+  assert.equal(result.headers.etag, '"v1"');
+  assert.equal(result.source, source);
+
+  assert.equal(page.state.request.url, origin + '/main.js');
+  assert.equal(page.state.request.mode, 'same-origin');
+  assert.equal(page.state.request.redirect, 'error');
+  assert.equal(page.state.request.headers.get('If-None-Match'), '"v1"');
+  assert.equal(page.state.request.headers.get('X-Custom'), 'ssh-test');
+
+  const evalCalls = page.calls.filter(call => call.method === 'Runtime.evaluate');
+  assert.equal(evalCalls.length, 1);
+  assert.equal(evalCalls[0].params.awaitPromise, true);
+  assert.equal(evalCalls[0].params.returnByValue, false);
+
+  const functionCalls = page.calls.filter(call => call.method === 'Runtime.callFunctionOn');
+  assert.equal(functionCalls.length, 4);
+  assert.ok(functionCalls.every(call => call.params.objectId === 'bundle-object-1'));
+  assert.equal(functionCalls[0].params.functionDeclaration, 'function(){return{status:this.status,headers:this.headers,length:typeof this.source==="string"?this.source.length:-1};}');
+  assert.deepEqual(functionCalls.slice(1).map(call => call.params.arguments.map(arg => arg.value)), [[0, 3], [4, 7], [8, 10]]);
+
+  const releases = page.calls.filter(call => call.method === 'Runtime.releaseObject');
+  assert.equal(releases.length, 1);
+  assert.equal(releases[0].params.objectId, 'bundle-object-1');
+  assert.equal(page.state.released, 'bundle-object-1');
+});
+
+test('fetchBundleFromPage non-chunked mode reports the first exception line and missing values', async () => {
+  const exceptionClient = {
+    async send() {
+      return { exceptionDetails: { exception: { description: 'TypeError: boom\n    at page' } } };
+    }
+  };
+  await assert.rejects(
+    () => fetchBundleFromPage(exceptionClient, origin),
+    error => error.message === '页面上下文读取原生界面组件失败 (TypeError: boom)'
+  );
+  const missingClient = { async send() { return { result: {} }; } };
+  await assert.rejects(
+    () => fetchBundleFromPage(missingClient, origin),
+    error => error.message === '页面上下文读取原生界面组件失败'
+  );
+});
+
+test('connectCdp preserves socket error and abnormal close details for pending commands', async t => {
+  const sockets = [];
+  class FakeWebSocket {
+    static OPEN = 1;
+    constructor(url) {
+      this.url = url;
+      this.readyState = 0;
+      this.listeners = new Map();
+      sockets.push(this);
+    }
+    addEventListener(type, fn) {
+      const list = this.listeners.get(type) || [];
+      list.push(fn);
+      this.listeners.set(type, list);
+    }
+    dispatch(type, event = {}) {
+      for (const fn of this.listeners.get(type) || []) fn(event);
+    }
+    send() {}
+    close() {}
+  }
+  const originalWebSocket = globalThis.WebSocket;
+  globalThis.WebSocket = FakeWebSocket;
+  t.after(() => { globalThis.WebSocket = originalWebSocket; });
+
+  const opening = connectCdp('ws://127.0.0.1:1/devtools/page/unavailable');
+  const unavailableSocket = sockets[0];
+  unavailableSocket.dispatch('error', { error: new RangeError('connect refused') });
+  await assert.rejects(opening, error => error.message === '调试接口不可用');
+
+  const connecting = connectCdp('ws://127.0.0.1:1/devtools/page/hub');
+  const socket = sockets[1];
+  socket.readyState = FakeWebSocket.OPEN;
+  socket.dispatch('open');
+  const client = await connecting;
+  await assert.rejects(client.send('Runtime.callFunctionOn', {}, 5), /Runtime.callFunctionOn 超时/);
+  const pending = client.send('Runtime.evaluate', { expression: '1' });
+  const socketError = new RangeError('Max decompressed message size exceeded');
+  socket.dispatch('error', { error: socketError });
+  socket.dispatch('close', { code: 1006, reason: 'abnormal closure' });
+  await assert.rejects(pending, error => {
+    assert.match(error.message, /调试接口已断开/);
+    assert.match(error.message, /RangeError/);
+    assert.match(error.message, /Max decompressed message size exceeded/);
+    assert.match(error.message, /1006/);
+    assert.match(error.message, /abnormal closure/);
+    assert.equal(error.cause, socketError);
+    assert.equal(error.closeCode, 1006);
+    return true;
+  });
+});
+
+test('fetchBundleFromPage chunked mode returns HTTP 304 without chunk calls and still releases the object', async () => {
+  const page = createPageBundleClient({ status: 304, headers: { etag: '"cached"' } });
+  const result = await fetchBundleFromPage(page, origin, { 'If-None-Match': '"cached"' }, { chunked: true });
+  assert.equal(result.status, 304);
+  assert.equal(result.source, '');
+  assert.equal(result.headers.etag, '"cached"');
+  const functionCalls = page.calls.filter(call => call.method === 'Runtime.callFunctionOn');
+  assert.equal(functionCalls.length, 1);
+  assert.equal(page.calls.filter(call => call.method === 'Runtime.releaseObject').length, 1);
+  assert.equal(page.state.released, 'bundle-object-1');
+});
+
+test('page rejects excessive Content-Length before reading and cancels oversized decompressed streams', async () => {
+  for (const [length, expectedReads] of [['6', 0], ['2', 2], ['invalid', 2], [null, 2]]) {
+    let reads = 0, cancelled = false;
+    const body = new ReadableStream({
+      pull(controller) {
+        if (reads >= 3) return controller.close();
+        reads++;
+        controller.enqueue(new TextEncoder().encode('中'));
+      },
+      cancel() { cancelled = true; }
+    }, { highWaterMark: 0 });
+    const response = new Response(body, { headers: length ? { 'Content-Length': length } : {} });
+    const page = createPageBundleClient({ response });
+    await assert.rejects(fetchBundleFromPage(page, origin, {}, { chunked: true, maxLength: 5 }), /原生界面组件过大/);
+    assert.equal(reads, expectedReads);
+    assert.equal(cancelled, true);
+    assert.equal(body.locked, false);
+    assert.equal(page.calls.length, 1);
+  }
+});
+
+test('page reports HTTP errors with status and releases chunked responses', async () => {
+  for (const chunked of [false, true]) {
+    const page = createPageBundleClient({ status: 403 });
+    await assert.rejects(fetchBundleFromPage(page, origin, {}, { chunked }), { status: 403, message: /HTTP 403/ });
+    assert.equal(page.state.released, chunked ? 'bundle-object-1' : null);
+  }
+});
+
+test('chunk reads share one deadline and release the object before direct fallback', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'agy-bundle-timeout-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const budgets = [];
+  const page = createPageBundleClient({ source: 'abcdef' });
+  const client = {
+    async send(method, params, budget) {
+      if (params.arguments) {
+        budgets.push(budget);
+        now += 6;
+      }
+      return page.send(method, params);
+    }
+  };
+  const discover = createNativeDeclarationCache({ directory, request: async () => {
+    assert.equal(page.state.released, 'bundle-object-1');
+    return { status: 200, source: 'const Direct=1;' };
+  } });
+  let pageError;
+  const names = await discover(origin, { preferFallback: true, fallbackFetch: async () => {
+    try {
+      return await fetchBundleFromPage(client, origin, {}, { chunked: true, chunkChars: 2, timeoutMs: 10 });
+    } catch (error) {
+      pageError = error;
+      throw error;
+    }
+  } });
+  assert.match(pageError.message, /超时/);
+  assert.deepEqual(budgets, [10, 4]);
+  assert.deepEqual(names, ['Direct']);
+});
+
+test('fetchBundleFromPage rejects oversized remote metadata and still releases the object', async () => {
+  const page = createPageBundleClient({ source: 'abc' });
+  const send = page.send;
+  page.send = async (method, params) => {
+    const reply = await send(method, params);
+    if (method === 'Runtime.evaluate') page.state.value.source = 'abcdef';
+    return reply;
+  };
+  await assert.rejects(() => fetchBundleFromPage(page, origin, {}, { chunked: true, maxLength: 5 }), /原生界面组件过大/);
+  assert.equal(page.calls.filter(call => call.method === 'Runtime.callFunctionOn').length, 1);
+  assert.equal(page.calls.filter(call => call.method === 'Runtime.releaseObject').length, 1);
+  assert.equal(page.state.released, 'bundle-object-1');
+});
+
+test('fetchBundleFromPage chunked mode rejects mismatched chunk lengths and still releases the object', async () => {
+  const shortChunk = createPageBundleClient({
+    source: 'abcdef',
+    chunkResult: (value, params) => params.arguments[0].value === 0 ? value.slice(0, 2) : value
+  });
+  await assert.rejects(() => fetchBundleFromPage(shortChunk, origin, {}, { chunked: true, chunkChars: 3 }), /页面上下文读取原生界面组件失败/);
+  assert.equal(shortChunk.calls.filter(call => call.method === 'Runtime.releaseObject').length, 1);
+  assert.equal(shortChunk.state.released, 'bundle-object-1');
+
+  const badSurrogateExtension = createPageBundleClient({
+    source: 'abcdef',
+    chunkResult: (value, params) => params.arguments[0].value === 0 ? value + 'X' : value
+  });
+  await assert.rejects(() => fetchBundleFromPage(badSurrogateExtension, origin, {}, { chunked: true, chunkChars: 3 }), /页面上下文读取原生界面组件失败/);
+  assert.equal(badSurrogateExtension.calls.filter(call => call.method === 'Runtime.releaseObject').length, 1);
+  assert.equal(badSurrogateExtension.state.released, 'bundle-object-1');
+});
+
+test('SSH windows fetch /main.js through chunked CDP fallback across the default chunk boundary and release the object', async t => {
+  const sshSource = 'a'.repeat(NATIVE_BUNDLE_CHUNK_CHARS - 1) + '😀' + 'z'.repeat(32);
+  for (const [name, probeValue] of [
+    ['sshKind', { ua: 'Antigravity/2.40.0', isHub: true, sshKind: 'ssh', sshHost: '', title: 'Antigravity' }],
+    ['sshHost', { ua: 'Antigravity/2.40.0', isHub: true, sshKind: '', sshHost: 'prod-box', title: 'Antigravity' }]
+  ]) {
+    await t.test(name, async sub => {
+      let discoverOpts;
+      const page = createPageBundleClient({ source: sshSource, headers: { etag: '"ssh-v1"', 'last-modified': 'Mon, 01 Jan 2024 00:00:00 GMT' } });
+      await startHost(sub, {
+        options: {
+          connect: async () => ({
+            socket: { addEventListener() {}, close() {} },
+            onEvent() {},
+            async send(method, params = {}) {
+              if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'frame' } } };
+              if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'script' };
+              if (method === 'Runtime.evaluate' && params.expression.includes('const isHub=')) {
+                return { result: { value: probeValue } };
+              }
+              if (method === 'Runtime.evaluate' || method === 'Runtime.callFunctionOn' || method === 'Runtime.releaseObject') {
+                return page.send(method, params);
+              }
+              return {};
+            }
+          }),
+          discover: async (_origin, opts) => {
+            discoverOpts = opts;
+            return [];
+          }
+        }
+      });
+      assert.equal(discoverOpts.preferFallback, true);
+      assert.equal(discoverOpts.cacheScope, 'ssh');
+      const result = await discoverOpts.fallbackFetch(origin, { 'If-None-Match': '"ssh-v1"', 'X-Channel': 'ssh' });
+      assert.equal(result.status, 200);
+      assert.equal(result.source, sshSource);
+      assert.equal(result.headers.etag, '"ssh-v1"');
+      assert.equal(result.headers['last-modified'], 'Mon, 01 Jan 2024 00:00:00 GMT');
+
+      assert.equal(page.state.request.url, origin + '/main.js');
+      assert.equal(page.state.request.mode, 'same-origin');
+      assert.equal(page.state.request.redirect, 'error');
+      assert.equal(page.state.request.headers.get('If-None-Match'), '"ssh-v1"');
+      assert.equal(page.state.request.headers.get('X-Channel'), 'ssh');
+
+      const fetchEvalCalls = page.calls.filter(call => call.method === 'Runtime.evaluate' && call.params.expression.startsWith('fetch('));
+      assert.equal(fetchEvalCalls.length, 1);
+      assert.equal(fetchEvalCalls[0].params.returnByValue, false);
+      assert.equal(fetchEvalCalls[0].params.awaitPromise, true);
+
+      const functionCalls = page.calls.filter(call => call.method === 'Runtime.callFunctionOn');
+      assert.equal(functionCalls.length, 3);
+      assert.deepEqual(functionCalls.slice(1).map(call => call.params.arguments.map(arg => arg.value)), [
+        [0, NATIVE_BUNDLE_CHUNK_CHARS],
+        [NATIVE_BUNDLE_CHUNK_CHARS + 1, sshSource.length]
+      ]);
+      const releases = page.calls.filter(call => call.method === 'Runtime.releaseObject');
+      assert.equal(releases.length, 1);
+      assert.equal(releases[0].params.objectId, 'bundle-object-1');
+      assert.equal(page.state.released, 'bundle-object-1');
+    });
+  }
 });
 
 test('CDP closes rejected or unavailable hub probes without binding or injection', async t => {
@@ -577,8 +907,8 @@ test('Saving pasted text rejects a linked destination directory', async t => {
 
 test('Issue #264: pricedSession computes cacheSavingsUsd and multi-model breakdown while hiding single-model breakdown and aux calls', () => {
   const rates = [
-    { model: 'gemini-4-neon', input: 3, cache: 0.15, output: 15 },
-    { model: 'gemini-4-hydrogen', input: 1.5, cache: 0.075, output: 7.5 }
+    { model: 'gemini-neon', input: 3, cache: 0.15, output: 15 },
+    { model: 'gemini-hydrogen', input: 1.5, cache: 0.075, output: 7.5 }
   ];
   const multiParsed = {
     turns: [{ stepIndexStart: 0, stepIndexEnd: 10 }],
@@ -595,7 +925,7 @@ test('Issue #264: pricedSession computes cacheSavingsUsd and multi-model breakdo
 
   // Model breakdown merges Neon (High) + Neon (Medium), excludes compaction aux request, sorts by totalTokens desc
   assert.equal(priced.modelBreakdown.length, 2);
-  assert.equal(priced.modelBreakdown[0].id, 'gemini-4-neon');
+  assert.equal(priced.modelBreakdown[0].id, 'gemini-neon');
   assert.equal(priced.modelBreakdown[0].shortName, 'Neon');
   assert.equal(priced.modelBreakdown[0].requestCount, 2);
   assert.equal(priced.modelBreakdown[0].totalTokens, 616_500);
@@ -603,7 +933,7 @@ test('Issue #264: pricedSession computes cacheSavingsUsd and multi-model breakdo
   const expectedNeonCost = (15_000 * 3 + 600_000 * 0.15 + 1_500 * 15) / 1e6;
   assert.ok(Math.abs(priced.modelBreakdown[0].costUsd - expectedNeonCost) < 1e-9);
 
-  assert.equal(priced.modelBreakdown[1].id, 'gemini-4-hydrogen');
+  assert.equal(priced.modelBreakdown[1].id, 'gemini-hydrogen');
   assert.equal(priced.modelBreakdown[1].shortName, 'Hydrogen');
   assert.equal(priced.modelBreakdown[1].requestCount, 1);
   assert.equal(priced.modelBreakdown[1].totalTokens, 122_000);
@@ -1369,4 +1699,262 @@ test('Issue #470: settings.set/reset/import broadcasts syncSettings to all Hub w
   assert.match(swarmAddedScripts[3].source, /"localizeHostUi":false/);
   assert.match(swarmAddedScripts[3].source, /globalThis\.__agyLocalization\?\.apply\("en",false\)/);
   assert.ok(swarmRemovedScripts.includes(beforeImportSwarmId));
+});
+
+test('WSL revealUri validates before requesting host fallback and keeps SSH blocked', async t => {
+  const options = { wsl: true };
+  const { rpc, localFile } = await startHost(t, {
+    platform: 'linux', options, evaluateProbe: () => ({ result: { value: { isHub: true } } })
+  });
+  const uri = pathToFileURL(localFile).href;
+  assert.deepEqual(await rpc('file.revealUri', `${uri}:12:3`), { ok: true, path: localFile, uri: '' });
+  assert.match((await rpc('file.revealUri', `${uri}.missing`)).error, /不存在/);
+  const ssh = await startHost(t, {
+    platform: 'linux', options, evaluateProbe: () => ({ result: { value: { isHub: true, sshKind: 'ssh' } } })
+  });
+  for (const method of ['file.revealUri', 'file.reveal']) assert.match((await ssh.rpc(method, uri)).error, /SSH/);
+});
+
+test('Issue #649: local window falls back to chunked fetchBundleFromPage when direct readLocalBundle fails', async t => {
+  const cacheDir = mkdtempSync(join(tmpdir(), 'agy-local-chunked-'));
+  t.after(() => rmSync(cacheDir, { recursive: true, force: true }));
+  const localSource = `const LocalAlpha=1;const pad="${'a'.repeat(NATIVE_BUNDLE_CHUNK_CHARS - 20)}😀";function LocalBeta(){}`;
+  const page = createPageBundleClient({ source: localSource, headers: { etag: '"local-v1"' } });
+  let directAttempts = 0;
+  let capturedOpts = null;
+  const baseDiscover = createNativeDeclarationCache({
+    directory: cacheDir,
+    request: async () => {
+      directAttempts += 1;
+      throw Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:54999'), { code: 'ECONNREFUSED' });
+    }
+  });
+  let discoveredNames = null;
+  await startHost(t, {
+    options: {
+      wsl: false,
+      connect: async () => ({
+        socket: { addEventListener() {}, close() {} },
+        onEvent() {},
+        async send(method, params = {}) {
+          if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'frame' } } };
+          if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'script' };
+          if (method === 'Runtime.evaluate' && params.expression?.includes('const isHub=')) {
+            return { result: { value: { ua: 'Antigravity/2.41.0', isHub: true, sshKind: '', sshHost: '', title: 'Antigravity' } } };
+          }
+          if (method === 'Runtime.evaluate' || method === 'Runtime.callFunctionOn' || method === 'Runtime.releaseObject') {
+            return page.send(method, params);
+          }
+          return {};
+        }
+      }),
+      discover: async (targetOrigin, opts) => {
+        capturedOpts = opts;
+        discoveredNames = await baseDiscover(targetOrigin, opts);
+        return discoveredNames;
+      }
+    }
+  });
+
+  assert.equal(directAttempts, 1, 'local window still attempts direct request first');
+  assert.equal(capturedOpts?.preferFallback, undefined, 'local window must not set preferFallback');
+  assert.deepEqual([...discoveredNames], ['LocalAlpha', 'pad', 'LocalBeta']);
+
+  const fetchEvalCalls = page.calls.filter(call => call.method === 'Runtime.evaluate' && call.params.expression?.startsWith('fetch('));
+  assert.equal(fetchEvalCalls.length, 1);
+  assert.equal(fetchEvalCalls[0].params.returnByValue, false, 'local window fallback must use chunked mode (returnByValue: false)');
+  const chunkCalls = page.calls.filter(call => call.method === 'Runtime.callFunctionOn');
+  assert.ok(chunkCalls.length >= 3, 'chunked fallback must read metadata + multiple chunks');
+  assert.equal(page.state.released, 'bundle-object-1', 'chunked fallback must release the remote bundle object');
+});
+
+test('Issue #649: /health exposes debugPortReached and sanitized lastPollError across missing port, /json/list failure, zero targets, attach failure, and recovery', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-health-diag-'));
+  const portFile = join(dir, 'DevToolsActivePort');
+  const statuses = [];
+  let mode = 'missing-port';
+  let attachShouldFail = false;
+  const hubTarget = { id: 'hub-1', type: 'page', title: 'Antigravity', url: origin, webSocketDebuggerUrl: 'ws://127.0.0.1:54999/devtools/page/hub-1' };
+  const otherTarget = { id: 'other-1', type: 'page', title: 'Blank Page', url: 'http://127.0.0.1:54999/blank', webSocketDebuggerUrl: 'ws://127.0.0.1:54999/devtools/page/other-1' };
+
+  t.mock.method(globalThis, 'fetch', async () => {
+    if (mode === 'refused') {
+      throw Object.assign(new TypeError('fetch failed'), {
+        cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:54999'), { code: 'ECONNREFUSED' })
+      });
+    }
+    if (mode === 'http-503') {
+      return { ok: false, status: 503, json: async () => [] };
+    }
+    if (mode === 'zero-targets') {
+      return { ok: true, json: async () => [otherTarget] };
+    }
+    return { ok: true, json: async () => [hubTarget] };
+  });
+
+  const host = startNativeIntegration({
+    dataDir: dir,
+    portFile,
+    wsl: false,
+    env: {},
+    settings: { get: () => ({ ...DEFAULT_SETTINGS, enabled: true }) },
+    parseSessionData: () => ({}),
+    onStatus: msg => statuses.push(msg),
+    discover: async () => [],
+    connect: async () => {
+      if (attachShouldFail) {
+        throw new Error(`CDP attach failed for ws://127.0.0.1:54999/devtools/page/hub-1?token=secret123 at ${portFile}`);
+      }
+      return {
+        socket: { addEventListener() {}, close() {} },
+        onEvent() {},
+        async send(method, params = {}) {
+          if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'frame' } } };
+          if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'script' };
+          if (method === 'Runtime.evaluate' && params.expression?.includes('const isHub=')) {
+            return { result: { value: { ua: 'Antigravity/2.41.0', isHub: true, title: 'Antigravity', sshHost: '', sshKind: '' } } };
+          }
+          return { result: { value: true } };
+        }
+      };
+    }
+  });
+  t.after(async () => {
+    await host();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  // 1. Missing DevToolsActivePort -> debugPortReached: false, sanitized ENOENT without local path, deduplicated log
+  await host.ready;
+  let health = await host.health();
+  assert.equal(health.connected, false);
+  assert.equal(health.debugPortReached, false);
+  assert.match(health.lastPollError, /ENOENT/);
+  assert.ok(!health.lastPollError.includes(dir), 'lastPollError must not leak local filesystem paths');
+  const statusCountAfterFirstMissing = statuses.length;
+  await host.check();
+  assert.equal(statuses.length, statusCountAfterFirstMissing, 'identical poll failures must be deduplicated in logs');
+
+  // 2. /json/list ECONNREFUSED -> debugPortReached: false, sanitized ECONNREFUSED
+  writeFileSync(portFile, '54999\n');
+  mode = 'refused';
+  await host.check();
+  health = await host.health();
+  assert.equal(health.connected, false);
+  assert.equal(health.debugPortReached, false);
+  assert.match(health.lastPollError, /ECONNREFUSED/);
+  assert.ok(statuses.some(s => s.includes('ECONNREFUSED')), 'discovery failure detail must be logged');
+
+  // 3. /json/list HTTP 503 -> debugPortReached: false, sanitized HTTP status
+  mode = 'http-503';
+  await host.check();
+  health = await host.health();
+  assert.equal(health.connected, false);
+  assert.equal(health.debugPortReached, false);
+  assert.match(health.lastPollError, /503/);
+
+  // 4. Zero matched targets -> debugPortReached: true, lastPollError cleared to null
+  mode = 'zero-targets';
+  await host.check();
+  health = await host.health();
+  assert.equal(health.connected, false);
+  assert.equal(health.debugPortReached, true);
+  assert.equal(health.lastPollError, null);
+  assert.deepEqual(health.pageTargets, [{ title: 'Blank Page', matched: false }]);
+
+  // 5. attach() failure -> debugPortReached: true, connected: false, sanitized lastPollError
+  mode = 'hub';
+  attachShouldFail = true;
+  await host.check();
+  health = await host.health();
+  assert.equal(health.connected, false);
+  assert.equal(health.debugPortReached, true);
+  assert.match(health.lastPollError, /CDP attach failed/);
+  assert.ok(!health.lastPollError.includes('secret123'), 'URL query tokens must be stripped from lastPollError');
+  assert.ok(!health.lastPollError.includes(dir), 'local paths must be stripped from lastPollError');
+
+  // 6. Connected -> debugPortReached: true, connected: true, lastPollError cleared to null
+  attachShouldFail = false;
+  await host.check();
+  health = await host.health();
+  assert.equal(health.connected, true);
+  assert.equal(health.debugPortReached, true);
+  assert.equal(health.lastPollError, null);
+});
+
+test('Issue #649: sanitizePollError strips query tokens, secrets, and paths while preserving error codes', () => {
+  assert.equal(
+    sanitizePollError(Object.assign(new Error("ENOENT: no such file or directory, open '/Users/alice/Library/Application Support/Antigravity/DevToolsActivePort'"), { code: 'ENOENT' })),
+    'ENOENT: no such file or directory'
+  );
+  const agg = Object.assign(new TypeError('fetch failed'), {
+    cause: Object.assign(new AggregateError([Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:9222'), { code: 'ECONNREFUSED' })], ''), { code: 'ECONNREFUSED' })
+  });
+  assert.equal(sanitizePollError(agg), 'connect ECONNREFUSED 127.0.0.1:9222');
+  const leaky = new Error('Proxy error http://user:pass@127.0.0.1:7890/json/list?token=mysecret&key=123 at C:\\Users\\alice\\app\\file.txt');
+  const clean = sanitizePollError(leaky);
+  assert.ok(!clean.includes('user:pass'));
+  assert.ok(!clean.includes('mysecret'));
+  assert.ok(!clean.includes('C:\\Users\\alice'));
+});
+
+test('Issue #649: leaked NODE_OPTIONS=--use-env-proxy / NODE_USE_ENV_PROXY=1 emits one-time sanitized warning and bypasses proxy on loopback /json/list', async t => {
+  assert.deepEqual(detectLeakedEnvProxyConfig({}), []);
+  assert.deepEqual(detectLeakedEnvProxyConfig({ NODE_USE_ENV_PROXY: '0', NODE_OPTIONS: '--max-old-space-size=4096' }), []);
+  assert.deepEqual(detectLeakedEnvProxyConfig({ NODE_OPTIONS: '--max-old-space-size=4096 --use-env-proxy' }), ['NODE_OPTIONS=--use-env-proxy']);
+  assert.deepEqual(detectLeakedEnvProxyConfig({ NODE_USE_ENV_PROXY: '1', NODE_OPTIONS: '--use-env-proxy --title=secret' }), ['NODE_OPTIONS=--use-env-proxy', 'NODE_USE_ENV_PROXY=1']);
+
+  const dir = mkdtempSync(join(tmpdir(), 'agy-env-proxy-guard-'));
+  const portFile = join(dir, 'DevToolsActivePort');
+  const server = createServer((req, res) => {
+    if (req.url === '/json/list') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify([]));
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address();
+  writeFileSync(portFile, `${port}\n`);
+
+  const statuses = [];
+  // Simulate globalThis.fetch failing because leaked env proxy intercepted 127.0.0.1
+  t.mock.method(globalThis, 'fetch', async () => {
+    throw Object.assign(new TypeError('fetch failed'), {
+      cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:1'), { code: 'ECONNREFUSED' })
+    });
+  });
+
+  const host = startNativeIntegration({
+    dataDir: dir,
+    portFile,
+    wsl: false,
+    env: {
+      NODE_USE_ENV_PROXY: '1',
+      NODE_OPTIONS: '--use-env-proxy --secret-flag=supersecret',
+      HTTP_PROXY: 'http://user:pass@127.0.0.1:1'
+    },
+    settings: { get: () => ({ ...DEFAULT_SETTINGS, enabled: true }) },
+    parseSessionData: () => ({}),
+    onStatus: msg => statuses.push(msg),
+    discover: async () => []
+  });
+  t.after(async () => {
+    await host();
+    await new Promise(resolve => server.close(resolve));
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  await host.ready;
+  await host.check();
+  const warnings = statuses.filter(msg => msg.includes('NODE_USE_ENV_PROXY=1') && msg.includes('NODE_OPTIONS=--use-env-proxy'));
+  assert.equal(warnings.length, 1, 'env proxy diagnostic warning must be emitted exactly once at startup');
+  assert.ok(!warnings[0].includes('supersecret'), 'warning must not leak raw NODE_OPTIONS values');
+  assert.ok(!warnings[0].includes('user:pass'), 'warning must not leak proxy credentials');
+
+  const health = await host.health();
+  assert.equal(health.debugPortReached, true, 'direct loopback fallback must reach /json/list when leaked env proxy breaks fetch');
+  assert.equal(health.lastPollError, null);
 });

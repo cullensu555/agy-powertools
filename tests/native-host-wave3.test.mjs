@@ -1203,3 +1203,529 @@ test('Codex quota RPC is opt-in and observed worker completion publishes a dedic
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Issue #661: compatibility error for current version+bundleHash stops poll() from re-injecting nativeSource indefinitely', async () => {
+  const pkgVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+  const expectedHash = nativeBundleHash();
+  const origin = 'http://127.0.0.1:41999';
+  const dir = mkdtempSync(join(tmpdir(), 'agy-compat-loop-'));
+  const portFile = join(dir, 'DevToolsActivePort');
+  writeFileSync(portFile, '12456\n/devtools/browser/test\n');
+  const originalFetch = globalThis.fetch;
+
+  let bridgeCalls = 0;
+  const rendererGlobals = {
+    location: { origin },
+    document: { readyState: 'complete', head: {}, body: {} },
+    ReactDOM: { createRoot() {} },
+    createFileRoute: () => () => ({}),
+    console: { error() {} },
+    navigator: { userAgent: 'Mozilla/5.0 Antigravity/2.41.1' },
+    setTimeout,
+    clearTimeout,
+    __agyPowertoolsHost(raw) {
+      const msg = JSON.parse(raw);
+      if (msg.method === 'native.bridgeScope') {
+        bridgeCalls += 1;
+        queueMicrotask(() => rendererGlobals.__agyPowertoolsReceive?.(msg.id, { ok: true }));
+      }
+    }
+  };
+  rendererGlobals.window = rendererGlobals;
+  rendererGlobals.top = rendererGlobals;
+  rendererGlobals.globalThis = rendererGlobals;
+  const rendererCtx = vm.createContext(rendererGlobals);
+
+  let nativeInjects = 0;
+  let pollChecks = 0;
+  let stop;
+  try {
+    globalThis.fetch = async url => {
+      if (String(url).includes('/json/list')) {
+        return {
+          ok: true,
+          async json() {
+            return [{
+              id: 'win-compat',
+              type: 'page',
+              title: 'Antigravity',
+              url: `${origin}/workspace`,
+              webSocketDebuggerUrl: 'ws://127.0.0.1:12456/devtools/page/win-compat'
+            }];
+          }
+        };
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    };
+    stop = startNativeIntegration({
+      parseSessionData: () => ({}),
+      portFile,
+      dataDir: dir,
+      onStatus() {},
+      discover: async () => [],
+      connect: async () => ({
+        socket: { addEventListener() {}, close() {} },
+        onEvent() {},
+        async send(method, params = {}) {
+          if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'frame-1' } } };
+          if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'script-1' };
+          if (method === 'Runtime.evaluate') {
+            const expr = String(params.expression || '');
+            if (expr.includes('navigator.userAgent') && expr.includes('isHub')) {
+              return { result: { value: { ua: 'Mozilla/5.0 Antigravity/2.41.1', isHub: true, sshKind: '', sshHost: '', title: 'Antigravity' } } };
+            }
+            if (expr.includes(`globalThis.__agyBundleHash=${JSON.stringify(expectedHash)};`)) {
+              nativeInjects += 1;
+              const value = vm.runInContext(expr, rendererCtx);
+              return { result: { value } };
+            }
+            if (expr.includes('__agyPowertoolsPending')) {
+              pollChecks += 1;
+              const value = vm.runInContext(`(${expr})`, rendererCtx);
+              return { result: { value } };
+            }
+            if (expr.includes('compatibilityError')) {
+              const value = vm.runInContext(`(${expr})`, rendererCtx);
+              return { result: { value } };
+            }
+          }
+          return {};
+        }
+      })
+    });
+    await stop.ready;
+    for (let i = 0; i < 20 && rendererGlobals.__agyNativeBootPending; i++) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.equal(nativeInjects, 1, 'initial attach injects nativeSource once');
+    assert.equal(bridgeCalls, 1, 'initial failed resolve triggers native.bridgeScope once');
+    assert.equal(rendererGlobals.__agyNativeBootPending, undefined);
+    assert.match(rendererGlobals.__agyCompatibilityError || '', /^Antigravity compatibility:/);
+    assert.equal(rendererGlobals.__agyCompatibilityErrorVersion, pkgVersion);
+    assert.equal(rendererGlobals.__agyCompatibilityErrorBundleHash, expectedHash);
+
+    await stop.check();
+    await stop.check();
+    assert.ok(pollChecks >= 2, 'subsequent poll checks ran');
+    assert.equal(nativeInjects, 1, 'poll() must NOT re-inject nativeSource after compatibility error for same version+bundleHash');
+    assert.equal(bridgeCalls, 1, 'native.bridgeScope must NOT be triggered repeatedly');
+
+    const health = await stop.health();
+    assert.equal(health.healthy, false);
+    assert.match(health.compatibilityError, /^Antigravity compatibility:/);
+
+    const directSource = nativeSource(origin, [], { dataDir: dir });
+    assert.equal(vm.runInContext(directSource, rendererCtx), undefined);
+    assert.equal(rendererGlobals.__agyNativeBootPending, undefined);
+    assert.equal(bridgeCalls, 1);
+
+    rendererGlobals.__agyCompatibilityErrorBundleHash = 'different-hash';
+    await stop.check();
+    for (let i = 0; i < 20 && rendererGlobals.__agyNativeBootPending; i++) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.equal(nativeInjects, 2, 'poll() must retry when compatibility error came from a different bundleHash');
+    assert.equal(bridgeCalls, 2);
+    assert.equal(rendererGlobals.__agyCompatibilityErrorBundleHash, expectedHash);
+    await stop.check();
+    assert.equal(nativeInjects, 2, 'after failing again on the new bundleHash, poll() stops retrying');
+  } finally {
+    await stop?.();
+    globalThis.fetch = originalFetch;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Issue #661: transient bridge failure retries up to 3 attempts then blocks without false restore logs', async () => {
+  const expectedHash = nativeBundleHash();
+  const origin = 'http://127.0.0.1:41998';
+  const dir = mkdtempSync(join(tmpdir(), 'agy-compat-transient-'));
+  const portFile = join(dir, 'DevToolsActivePort');
+  writeFileSync(portFile, '12457\n/devtools/browser/test\n');
+  const originalFetch = globalThis.fetch;
+
+  let bridgeCalls = 0;
+  const rendererGlobals = {
+    location: { origin },
+    document: { readyState: 'complete', head: {}, body: {} },
+    ReactDOM: { createRoot() {} },
+    createFileRoute: () => () => ({}),
+    console: { error() {} },
+    navigator: { userAgent: 'Mozilla/5.0 Antigravity/2.41.1' },
+    setTimeout,
+    clearTimeout,
+    __agyPowertoolsHost(raw) {
+      const msg = JSON.parse(raw);
+      if (msg.method === 'native.bridgeScope') {
+        bridgeCalls += 1;
+        queueMicrotask(() => rendererGlobals.__agyPowertoolsReceive?.(msg.id, { ok: false, reason: 'transient_timeout' }));
+      }
+    }
+  };
+  rendererGlobals.window = rendererGlobals;
+  rendererGlobals.top = rendererGlobals;
+  rendererGlobals.globalThis = rendererGlobals;
+  const rendererCtx = vm.createContext(rendererGlobals);
+
+  const statuses = [];
+  let nativeInjects = 0;
+  let stop;
+  try {
+    globalThis.fetch = async url => {
+      if (String(url).includes('/json/list')) {
+        return {
+          ok: true,
+          async json() {
+            return [{
+              id: 'win-transient',
+              type: 'page',
+              title: 'Antigravity',
+              url: `${origin}/workspace`,
+              webSocketDebuggerUrl: 'ws://127.0.0.1:12457/devtools/page/win-transient'
+            }];
+          }
+        };
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    };
+    stop = startNativeIntegration({
+      parseSessionData: () => ({}),
+      portFile,
+      dataDir: dir,
+      onStatus(msg) { statuses.push(msg); },
+      discover: async () => [],
+      connect: async () => ({
+        socket: { addEventListener() {}, close() {} },
+        onEvent() {},
+        async send(method, params = {}) {
+          if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'frame-1' } } };
+          if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'script-1' };
+          if (method === 'Runtime.evaluate') {
+            const expr = String(params.expression || '');
+            if (expr.includes('navigator.userAgent') && expr.includes('isHub')) {
+              return { result: { value: { ua: 'Mozilla/5.0 Antigravity/2.41.1', isHub: true, sshKind: '', sshHost: '', title: 'Antigravity' } } };
+            }
+            if (expr.includes(`globalThis.__agyBundleHash=${JSON.stringify(expectedHash)};`)) {
+              nativeInjects += 1;
+              const value = vm.runInContext(expr, rendererCtx);
+              return { result: { value } };
+            }
+            if (expr.includes('__agyPowertoolsPending') || expr.includes('compatibilityError')) {
+              const value = vm.runInContext(`(${expr})`, rendererCtx);
+              return { result: { value } };
+            }
+          }
+          return {};
+        }
+      })
+    });
+    await stop.ready;
+    const settleBoot = async () => {
+      for (let i = 0; i < 20 && rendererGlobals.__agyNativeBootPending; i++) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+    };
+    await settleBoot();
+    assert.equal(nativeInjects, 1);
+    assert.equal(bridgeCalls, 1);
+    assert.equal(rendererGlobals.__agyCompatibilityErrorCount, 1);
+    assert.equal(rendererGlobals.__agyCompatibilityBlocked, false);
+
+    await stop.check();
+    await settleBoot();
+    assert.equal(nativeInjects, 2);
+    assert.equal(bridgeCalls, 2);
+    assert.equal(rendererGlobals.__agyCompatibilityErrorCount, 2);
+    assert.equal(rendererGlobals.__agyCompatibilityBlocked, false);
+
+    await stop.check();
+    await settleBoot();
+    assert.equal(nativeInjects, 3);
+    assert.equal(bridgeCalls, 3);
+    assert.equal(rendererGlobals.__agyCompatibilityErrorCount, 3);
+    assert.equal(rendererGlobals.__agyCompatibilityBlocked, true);
+
+    assert.equal(statuses.filter(msg => msg.includes('已恢复原生输入框控件')).length, 1);
+
+    await stop.check();
+    await stop.check();
+    assert.equal(nativeInjects, 3);
+    assert.equal(bridgeCalls, 3);
+    assert.equal(statuses.filter(msg => msg.includes('已恢复原生输入框控件')).length, 1);
+
+    assert.equal(vm.runInContext(nativeSource(origin, [], { dataDir: dir }), rendererCtx), undefined);
+
+    const health = await stop.health();
+    assert.equal(health.healthy, false);
+    assert.match(health.compatibilityError, /transient_timeout/);
+  } finally {
+    await stop?.();
+    globalThis.fetch = originalFetch;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function createStopRaceClient() {
+  const flags = { closed: 0, sends: [] };
+  return {
+    flags,
+    client: {
+      socket: { addEventListener() {}, close() { flags.closed += 1; } },
+      onEvent() {},
+      async send(method) {
+        flags.sends.push(method);
+        if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'frame' } } };
+        if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'script-1' };
+        if (method === 'Runtime.evaluate') {
+          return { result: { value: { ua: 'Antigravity/2.41.1', isHub: true, sshKind: '', sshHost: '', title: 'Antigravity' } } };
+        }
+        return {};
+      }
+    }
+  };
+}
+
+test('stop() aborts an in-flight poll() discovery fetch and settles without attaching', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-stop-poll-fetch-'));
+  const portFile = join(dir, 'DevToolsActivePort');
+  writeFileSync(portFile, '12391\n');
+  const originalFetch = globalThis.fetch;
+  const started = Promise.withResolvers();
+  const aborted = Promise.withResolvers();
+  let capturedSignal = null;
+  let connectCalls = 0;
+  globalThis.fetch = async (_url, options = {}) => {
+    capturedSignal = options.signal;
+    started.resolve();
+    return new Promise((_resolve, reject) => {
+      const fail = () => {
+        aborted.resolve();
+        reject(capturedSignal?.reason ?? Object.assign(new Error('aborted'), { name: 'AbortError' }));
+      };
+      if (capturedSignal?.aborted) fail();
+      else capturedSignal?.addEventListener('abort', fail, { once: true });
+    });
+  };
+  let stop;
+  try {
+    stop = startNativeIntegration({
+      portFile,
+      dataDir: dir,
+      wsl: false,
+      onStatus() {},
+      parseSessionData: () => ({}),
+      discover: async () => [],
+      connect: async () => {
+        connectCalls += 1;
+        throw new Error('connect must not run after stop');
+      }
+    });
+    await started.promise;
+    const startedAt = Date.now();
+    const stopPromise = stop();
+    await aborted.promise;
+    await stopPromise;
+    await stop.ready;
+    assert.ok(capturedSignal?.aborted, 'discovery fetch signal must abort on stop()');
+    assert.equal(connectCalls, 0);
+    assert.ok(Date.now() - startedAt < 1000, 'stop() must abort pending discovery promptly');
+  } finally {
+    await stop?.();
+    globalThis.fetch = originalFetch;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+for (const [kind, target] of [
+  ['hub', { id: 'hub', type: 'page', title: 'Antigravity', url: 'https://127.0.0.1:5031/c/stop-race', webSocketDebuggerUrl: 'ws://127.0.0.1:12391/devtools/page/hub' }],
+  ['swarm', { id: 'swarm', type: 'iframe', title: 'Swarm', url: 'plugin://swarm--swarm_board-1', webSocketDebuggerUrl: 'ws://127.0.0.1:12391/devtools/page/swarm' }]
+]) {
+  test(`stop() racing with an in-flight ${kind} attach closes the late socket without registering or injecting`, async () => {
+    const dir = mkdtempSync(join(tmpdir(), `agy-stop-${kind}-attach-`));
+    const portFile = join(dir, 'DevToolsActivePort');
+    writeFileSync(portFile, '12391\n');
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => ({ ok: true, json: async () => [target] });
+    const connectStarted = Promise.withResolvers();
+    const connectResult = Promise.withResolvers();
+    let connectCalls = 0;
+    let stop;
+    try {
+      stop = startNativeIntegration({
+        portFile,
+        dataDir: dir,
+        wsl: false,
+        onStatus() {},
+        parseSessionData: () => ({}),
+        discover: async () => [],
+        connect: async () => {
+          connectCalls += 1;
+          connectStarted.resolve();
+          return connectResult.promise;
+        }
+      });
+      await connectStarted.promise;
+      let stopSettled = false;
+      const stopPromise = stop().then(() => { stopSettled = true; });
+      await new Promise(resolve => setTimeout(resolve, 20));
+      assert.equal(stopSettled, false, 'stop() must wait for the in-flight poll() to unwind');
+      const late = createStopRaceClient();
+      connectResult.resolve(late.client);
+      await stopPromise;
+      await stop.ready;
+      assert.equal(connectCalls, 1);
+      assert.ok(late.flags.closed >= 1, 'late attach socket must be closed');
+      assert.deepEqual(late.flags.sends, [], 'late attach must not run CDP setup or script injection after stop');
+      await stop.check();
+      assert.equal(connectCalls, 1, 'poll() after stop must not reconnect');
+    } finally {
+      connectResult.resolve(createStopRaceClient().client);
+      await stop?.();
+      globalThis.fetch = originalFetch;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
+
+test('stop() racing with in-flight WSL bridge discovery closes and clears the bridge without leaking', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-stop-wsl-bridge-'));
+  const portFile = join(dir, 'DevToolsActivePort');
+  writeFileSync(portFile, '12391\n');
+  const originalFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  globalThis.fetch = async () => {
+    fetchCalls += 1;
+    throw new Error('ECONNREFUSED');
+  };
+  const endpointStarted = Promise.withResolvers();
+  const endpointResult = Promise.withResolvers();
+  let bridgeCreated = 0;
+  let bridgeClosed = 0;
+  let stop;
+  try {
+    stop = startNativeIntegration({
+      portFile,
+      dataDir: dir,
+      wsl: true,
+      onStatus() {},
+      parseSessionData: () => ({}),
+      discover: async () => [],
+      createCdpBridge: () => {
+        bridgeCreated += 1;
+        return {
+          async endpointFor() {
+            endpointStarted.resolve();
+            return endpointResult.promise;
+          },
+          rewriteTargets(targets) { return targets; },
+          async close() { bridgeClosed += 1; }
+        };
+      },
+      connect: async () => { throw new Error('connect must not run after stop'); }
+    });
+    await endpointStarted.promise;
+    let stopSettled = false;
+    const stopPromise = stop().then(() => { stopSettled = true; });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(stopSettled, false, 'stop() must wait for the in-flight poll() to unwind');
+    endpointResult.resolve({ host: '127.0.0.1', port: 12345 });
+    await stopPromise;
+    await stop.ready;
+    assert.equal(bridgeCreated, 1);
+    assert.equal(bridgeClosed, 1, 'in-flight WSL bridge must be closed on stop()');
+    assert.equal(fetchCalls, 1, 'poll() must not issue a WSL fetch after stop()');
+    await stop.check();
+    assert.equal(bridgeCreated, 1, 'poll() after stop() must not recreate the WSL bridge');
+  } finally {
+    endpointResult.resolve({ host: '127.0.0.1', port: 12345 });
+    await stop?.();
+    globalThis.fetch = originalFetch;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function startStopRaceHub(t, client) {
+  const dataDir = mkdtempSync(join(tmpdir(), 'agy-stop-hub-'));
+  const portFile = join(dataDir, 'DevToolsActivePort');
+  writeFileSync(portFile, '12391');
+  t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => [{
+    id: 'hub', type: 'page', title: 'Antigravity', url: 'https://127.0.0.1:5031/c/stop-race',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:12391/devtools/page/hub'
+  }] }));
+  const stop = startNativeIntegration({
+    portFile, dataDir, wsl: false, onStatus() {}, parseSessionData: () => ({}),
+    discover: async () => [], connect: async () => client
+  });
+  t.after(async () => {
+    await stop();
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+  return stop;
+}
+
+for (const method of ['Page.getFrameTree', 'Runtime.enable']) {
+  test(`stop() closes a probe blocked in ${method} before waiting for poll()`, async t => {
+    const { client, flags } = createStopRaceClient();
+    const started = Promise.withResolvers();
+    const pending = Promise.withResolvers();
+    const send = client.send;
+    client.send = async name => {
+      if (name !== method) return send(name);
+      started.resolve();
+      return pending.promise;
+    };
+    const stop = startStopRaceHub(t, client);
+    await started.promise;
+    const stopping = stop();
+    const closed = flags.closed;
+    pending.reject(new Error('socket closed'));
+    await stopping;
+    await stop.ready;
+    assert.ok(closed > 0);
+    assert.ok(!flags.sends.includes('Runtime.evaluate'));
+  });
+}
+
+test('stop() disposes the page before registration replies and awaits late script removal', async t => {
+  const { client, flags } = createStopRaceClient();
+  const registration = Promise.withResolvers();
+  const evaluated = Promise.withResolvers();
+  const removal = Promise.withResolvers();
+  const events = [];
+  const send = client.send;
+  let source;
+  client.send = async (method, params = {}) => {
+    if (method === 'Page.addScriptToEvaluateOnNewDocument') {
+      source = params.source;
+      return registration.promise;
+    }
+    if (method === 'Page.removeScriptToEvaluateOnNewDocument') {
+      events.push(['remove', params.identifier]);
+      if (!params.identifier) throw new Error('missing identifier');
+      return removal.promise;
+    }
+    if (method === 'Runtime.evaluate') {
+      if (source && params.expression === source) evaluated.resolve();
+      else if (params.expression.includes('localStorage.removeItem')) {
+        events.push('purge');
+        throw new Error('navigation failed');
+      } else if (params.expression === 'globalThis.__agyPowertools?.dispose()') events.push('dispose');
+    }
+    return send(method);
+  };
+  const stop = startStopRaceHub(t, client);
+  await evaluated.promise;
+  const stopping = stop({ purge: true });
+  await new Promise(resolve => setImmediate(resolve));
+  const beforeRegistration = events.slice();
+  registration.resolve({ identifier: 'late' });
+  await new Promise(resolve => setImmediate(resolve));
+  const closedEarly = flags.closed;
+  removal.reject(new Error('script already gone'));
+  await stopping;
+  await stop.ready;
+  assert.deepEqual(beforeRegistration, ['purge', 'dispose']);
+  assert.deepEqual(events, ['purge', 'dispose', ['remove', 'late']]);
+  assert.equal(closedEarly, 0);
+  assert.ok(flags.closed > 0);
+});

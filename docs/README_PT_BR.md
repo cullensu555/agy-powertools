@@ -8,7 +8,7 @@
     <a href="https://github.com/cullensu555/agy-powertools/releases"><img src="https://img.shields.io/github/v/release/cullensu555/agy-powertools?label=Release&color=2563eb" height="20" alt="Release" /></a>
     <a href="https://github.com/cullensu555/agy-powertools/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/cullensu555/agy-powertools/ci.yml?label=CI" height="20" alt="CI" /></a>
     <a href="../LICENSE"><img src="https://img.shields.io/github/license/cullensu555/agy-powertools?label=License&color=16a34a" height="20" alt="MIT License" /></a>
-    <img src="https://img.shields.io/badge/Antigravity-2.33--2.40%2B-0f172a" height="20" alt="Antigravity 2.33-2.40+" />
+    <img src="https://img.shields.io/badge/Antigravity-2.33--2.42%2B-0f172a" height="20" alt="Antigravity 2.33-2.42+" />
     <img src="https://img.shields.io/badge/Node.js-%3E%3D22.13-339933" height="20" alt="Node.js >= 22.13" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20WSL2-475569" height="20" alt="Platform" />
   </p>
@@ -318,32 +318,103 @@ As extensões abaixo são mantidas e publicadas de forma independente por autore
 
 ## Registro de alterações
 
+### v2.20.14
+
+**Novidades**
+- **remote-control** Telemetria em tempo real para conversas Remote Control (`rc~`) em janela única sem configurar SSH: anel de contexto, velocidade, TTFT, detalhes de turno, progresso e estatísticas de subagentes (#777)
+- **subagents** Exibir subagentes externos ativos ou aguardando resposta na barra superior de linha única do campo de entrada, com clique direto para a saída ao vivo e integração ao feixe luminoso (#772, #778)
+- **context** Adicionada a opção 400K na configuração Alvo de contexto e no seletor por conversa (#780)
+- **providers** Enviar cabeçalhos de sessão isolados nas requisições do OpenCode Go para evitar bloqueios de limite do provedor (#527, #783)
+
+**Correções**
+- **remote-control** Corrigido o comportamento do feixe lateral, feixe do campo de entrada, prévia ao passar o cursor, pré-carregamento, ramificação e rascunhos em IDs Remote Control (`rc~`) com til (PR #776)
+- **sidebar** Otimizado o custo de renderização e o cache de estado do feixe lateral e do grupo de monitoramento para reduzir significativamente o uso de CPU e GPU (#785)
+- **install** Permitir instalação e atualização no Windows quando o perfil do usuário é uma junção de diretório apontando para uma pasta real não ASCII (#779)
+- **wsl** Corrigida a detecção da porta de depuração no WSL2 quando o nome de usuário do Windows contém caracteres não ASCII (PR #781)
+- **i18n** Corrigidas as traduções estáticas de "Message from parent agent" em todos os 13 idiomas (#784)
+
+### v2.20.13
+
+**Correções**
+- **models** Unificados os nomes antigos "Gemini 4 X" e atuais "Gemini X" em um único modelo no Resumo, Solicitações, Preços e filtros (#771, PR #775)
+
+### v2.20.12
+
+**Novidades**
+- **sidebar** Adicionada opção de diálogo de confirmação antes de arquivar conversas ou projetos (desativada por padrão, com foco inicial em Cancelar) (PR #768)
+- **plugins** Adicionado Delete Guard (proteção em duas camadas contra exclusão acidental no modo Turbo, atualmente Windows x64) ao diretório de extensões da comunidade (PR #773)
+
+**Correções**
+- **pricing** Suporte ao novo formato de tabela da página de preços do Google AI Studio para corrigir a atualização de preços oficiais na versão Stable (PR #765)
+- **webdav** Corrigido o salvamento de senhas WebDAV no WSL para usar corretamente o Gerenciador de Credenciais do Windows (#767, PR #769)
+
+<details>
+<summary>v2.20.11 / v2.20.0</summary>
+
+### v2.20.11
+
+**Correções**
+- **pricing** Suporte a nomes de exibição Gemini sem "4" do Antigravity 2.42.0 e preço-base oficial integrado para Gemini Helium, corrigindo custos vazios e cálculos de cota travados (#763, PR #762)
+- **routing** Reconhecimento dos nomes Gemini sem "4" junto aos modelos de resposta correspondentes sem falsos alertas de família cruzada (#761, PR #762)
+- **accounts** Aplicação da mesma correspondência às travas de contas gratuitas e verificação de modelos suportados (PR #762)
+- **hooks** Desativação automática do hook de despertar quando os subagentes externos estão desativados, evitando abrir processos Node extras em chamadas MCP comuns (#757)
+- **i18n** Compatibilidade com os rótulos oficiais multilíngues de tempo de trabalho e ocultação do subtítulo do computador local na barra lateral do Antigravity 2.42.0
+
+### v2.20.10
+
+**Novidades**
+- **sidebar** Adicionada opção (desativada por padrão) para ocultar o sufixo "This computer" nos projetos e conversas locais da barra lateral esquerda, ampliando o espaço para os títulos (PR #755)
+- **plugins** Adicionado o Auto Skill (registro de aprendizados e gestão progressiva de Skills) ao diretório de extensões complementares da comunidade (PR #727)
+
+**Correções**
+- **linux** Suporte à renomeação do executável e do atalho no Linux para `antigravity-app` no Antigravity 2.42.0, mantendo a detecção e a recuperação de inicialização (#747, PR #754)
+- **preview** Corrigida falha na pré-visualização de documentos Office quando atributos entre aspas contêm o caractere `>` sem escape (PR #730)
+- **wsl** Corrigida a leitura de montagens de unidade no WSL quando não há delimitador de opções após a raiz da unidade (PR #737)
+- **update** Corrigida a comparação de versões que tratava strings inválidas como ordenação válida (PR #736)
+
 ### v2.20.9
 
-**Correção de compatibilidade (importante)**
-- **Suporte ao Antigravity 2.41**: corrige a interface do Powertools desaparecendo por completo após atualizar para o Antigravity 2.41. O reempacotamento da 2.41 renomeou um componente interno de tooltip; o plugin procurava pelo nome antigo, não encontrou e parou de carregar. Agora aceita os dois nomes.
+**Novos recursos**
+- **i18n** Aumentar o limite do dicionário de tradução personalizado para 5000 entradas e registrar aviso quando houver truncamento (#708, PR #711)
+- **plugins** Adicionar Chat Images (mural de imagens e arquivos da conversa com visualização e salto para a mensagem) ao diretório de extensões da comunidade (PR #703)
+
+**Correções**
+- **compat** Exibir um cartão de aviso flutuante no canto inferior direito da janela principal quando uma atualização quebrar a compatibilidade, com verificação, instalação em um clique e diagnóstico recolhível (#704, PR #710)
+- **update** Delegar a recuperação de falhas do serviço gerenciado pelo host para um processo separado com espera progressiva e limite de tentativas, evitando reinícios repetidos ou estados antigos de reversão (#693, PR #695)
+- **windows** Suportar elevação de administrador sob demanda ao reiniciar um cliente Antigravity em execução elevada (#706, PR #707)
+- **native** Usar sempre leitura em partes quando a leitura local de recursos falhar, expor a acessibilidade da porta de depuração no diagnóstico e ignorar proxies de ambiente vazados em chamadas locais (#649)
+- **accounts** Recorrer à leitura de bytes brutos no chaveiro do Linux quando a decodificação UTF-8 falhar ao ler credenciais (#701, PR #705)
+- **accounts** Informar os grupos de cota da conta ao verificar suporte a modelos para evitar erros de elegibilidade entre grupos (PR #700)
+- **ui** Detectar painéis de extensões complementares na barra auxiliar direita e excluí-los da alternância entre abas vizinhas para evitar sobreposição (#691, PR #696)
+- **composer** Permitir anexar automaticamente texto colado de até 1 MB como arquivo `.txt` em janelas SSH remotas (#713, PR #716)
+- **proxy** Suportar padrões com múltiplos curingas `*.` e domínios com ponto inicial nas regras de exceção de proxy (PR #699)
+- **plugins** Separar o uso de contexto do último turno do total acumulado da sessão para extensões complementares (#697, PR #698)
 
 ### v2.20.8
 
-**Correções**
-- **Interface do Powertools ausente na web**: corrige a ausência total do item e do painel Powertools no acesso web no Antigravity 2.40. A web não tem canal de depuração como o desktop e não consegue ler os símbolos nativos dentro da closure; agora o gateway injeta uma exportação de escopo ao encaminhar `/main.js`, restaurando a interface.
-- **"Conexão interrompida" na web**: corrige o aviso "Conexão interrompida" nas configurações e os cartões de dados parados em esqueletos — a camada de transporte de requisições web nunca havia sido montada.
-- **Erro na tradução do raciocínio**: corrige a mensagem vermelha "method is not defined" sob o texto traduzido.
-- **Injeção ausente intermitente**: corrige a ausência ocasional do script do Powertools ao carregar a página inicial; foram adicionados dois logs de diagnóstico.
+**Novos recursos**
+- **ui** Exibe estatísticas por turno (duração, tokens e velocidade) na parte inferior das respostas nas conversas laterais `/btw` (PR #628)
 
-**Novidades**
-- **A web segue a configuração do desktop "expandir blocos de raciocínio por padrão"**: ao ativar no desktop, a web expande automaticamente os blocos de raciocínio, sem configuração separada.
+**Correções**
+- **update** Permite que o serviço em segundo plano busque e instale atualizações compatíveis da mesma versão principal quando uma atualização do cliente quebra a interface, com espera para limite de taxa e proteção contra loop após reversão (PR #667)
+- **ui** Evita que o painel lateral de visão geral abra automaticamente ao alternar janelas estreitas ou divididas (#654, PR #664)
+- **sidebar** Corrige a falha ao aplicar o limite de conversas por projeto e ao localizar a barra lateral em interfaces traduzidas, redefinindo grupos expandidos quando o limite muda (#671, PR #674)
+- **ssh** Busca recursos da interface em blocos via SSH e WSL2 preservando o erro original, e agrupa solicitações remotas concorrentes de uso com tempos limite menores (#636, #672, PR #686)
+- **wsl** Abre corretamente caminhos do WSL2 no Explorador do Windows ao usar "Mostrar na pasta" (#650)
+- **windows** Examina atalhos na Área de Trabalho redirecionada, pastas públicas e Inicializar, restaura apenas os parâmetros adicionados pelo Powertools e corrige automaticamente o ambiente de ativação dos subagentes (#547, PR #629, PR #690)
+- **macos** Evita classificar incorretamente janelas locais que herdam variáveis SSH do terminal como sessões SSH remotas (PR #663)
+- **subagents** Restaura a nova tentativa automática do campo de limite de tokens de saída para provedores compatíveis com OpenAI quando não configurado explicitamente (#680, PR #683)
+- **translation** Cancela imediatamente as requisições paralelas restantes quando um lote de tradução por IA falha e conta corretamente todas as letras Unicode em títulos em tailandês, árabe e grego (#681, PR #684)
+- **sync** Corrige a filtragem de diretórios ACP externos personalizados na sincronização multidispositivo, o reinício de espera na atualização manual, condições de corrida no encerramento e falhas de limpeza no Windows (#682, PR #685)
+- **i18n** Esclarece rótulos chineses ambíguos nos menus de worktree e conversa, aprimora os textos em inglês e corrige textos de fallback e plurais (PR #641, PR #642)
+- **perf** Libera nós de cronômetro desconectados e agrupa atualizações frequentes da área de chat para reduzir travamentos e aumento de memória em conversas longas (#678)
 
 ### v2.20.7
 
-**Correção de compatibilidade (importante)**
-- **Suporte ao Antigravity 2.40**: corrige o desaparecimento total da interface do Powertools após atualizar para o Antigravity 2.40. Três causas: o alvo de depuração da janela principal mudou de `https://127.0.0.1:<port>` para `http://127.0.0.1:58658`, então a detecção anterior restrita a `https:` nunca encontrava a janela; desde 2.39 o cliente envolve o script principal em uma Closure IIFE e os símbolos internos não são mais expostos em `globalThis`, e esta versão adiciona a ponte de escopo que faltava; a 2.40 reempacotou o bundle e as assinaturas de símbolos mudaram, então a varredura de vínculos foi atualizada.
-- **Integridade do pacote**: corrige a compilação que omitia `ui/office-vendor-entry.js`, cuja ausência quebra a pré-visualização do Office.
-
-**Também corrigido**
-- A seção de acesso web recebe traduções de 28 textos em 10 idiomas; a documentação recebe um guia em tailandês e notas sobre temas.
-
-> As versões 2.20.4 a 2.20.6 acompanham o upstream; consulte as notas de versão do upstream.
+**Correções**
+- **native** Compatibilidade com Antigravity 2.41.0 e 2.41.1, corrigindo falhas nas dicas flutuantes e na lista de conversas da barra lateral que impediam a interface do plugin de carregar (#648, #660, PR #651, PR #653)
+- **stability** Interrompe a reinjeção repetida do script de interface após um erro de compatibilidade, evitando crescimento contínuo de memória e travamentos do cliente (#661, PR #662)
+- **perf** Pausa a borda luminosa do campo de entrada quando recolhido, fora da tela ou sem foco, e respeita a taxa de quadros configurada para reduzir o uso de GPU (#625)
 
 ### v2.20.6
 
@@ -377,9 +448,6 @@ As extensões abaixo são mantidas e publicadas de forma independente por autore
 
 **Correções**
 - **native** Compatibilidade com o Antigravity 2.40.0. Depois de atualizar, a interface do plugin volta a aparecer em vez de ficar esperando a janela do Antigravity (#573, PR #591)
-
-<details>
-<summary>v2.20.3 / v2.20.0</summary>
 
 ### v2.20.3
 

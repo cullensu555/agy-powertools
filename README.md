@@ -7,7 +7,7 @@
   <p>
     <a href="https://github.com/cullensu555/agy-powertools/releases"><img src="https://img.shields.io/github/v/release/cullensu555/agy-powertools?label=Release&color=2563eb" height="20" alt="Release" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/github/license/cullensu555/agy-powertools?label=License&color=16a34a" height="20" alt="MIT License" /></a>
-    <img src="https://img.shields.io/badge/Antigravity-2.35%2B-0f172a" height="20" alt="Antigravity 2.35+" />
+    <img src="https://img.shields.io/badge/Antigravity-2.35--2.42%2B-0f172a" height="20" alt="Antigravity 2.35-2.42+" />
     <img src="https://img.shields.io/badge/Node.js-%3E%3D22.13-339933" height="20" alt="Node.js >= 22.13" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20WSL2-475569" height="20" alt="Platform" />
   </p>
@@ -287,6 +287,23 @@ sh ./install.sh
 ---
 
 ## 更新日志
+
+### v2.20.14
+
+> 对齐上游 `v2.20.7` 至 `v2.20.14`，完整保留本 fork 的纯 Node.js 局域网/SSH 网页访问网关、网页端安全门控与独立更新渠道。
+
+**新功能**
+- **remote-control** 支持单窗口 Remote Control（`rc~`）会话的实时上下文占用环、生成速度与首字耗时、概览轮次明细、任务进度和子智能体统计，无需额外配置 SSH (#777)
+- **subagents** 外部子智能体在后台运行或等待回复时，在输入框顶部单行栏展示状态并支持一键查看实时输出，开启输入框流光时同步保持流光与等待提示色 (#772, #778)
+- **context** 在「上下文目标」默认设置和单会话切换栏新增 400K 档位 (#780)
+- **sidebar** 新增隐藏左侧边栏「This computer / 本机」后缀与归档会话/项目前二次确认开关（均默认关闭） (PR #755, PR #768)
+- **ui & providers** 右侧 `/btw` 边聊底部展示单轮统计 (PR #628)；支持 OpenCode Go 隔离会话标识 (#527, #783)；自定义翻译词典上限提高至 5000 条 (#708)；社区伴生扩展新增 Chat Images、Auto Skill、Delete Guard
+
+**问题修复与优化**
+- **compat** 完整适配 Antigravity 2.41 与 2.42：兼容新版 Gemini 模型无版本号展示名并合并 `Gemini 4 X` / `Gemini X` 统计与定价 (#761, #762, #763, #771, #775)、兼容 2.42 多语言标签与 Linux `antigravity-app` 入口 (#747, #754)、不兼容时展示独立回退提示卡片并支持后台自愈更新 (#667, #704)
+- **perf** 优化侧栏运行中流光与监控分组的渲染开销和状态缓存，大幅降低后台 CPU/GPU 占用 (#785)；收起/失焦时暂停输入框流光渲染 (#625)；释放失效计时节点缓解长对话卡顿 (#678)
+- **remote-control & pricing & hooks** 修复 `rc~` 波浪号会话 ID 导致流光/悬停/分支/草稿失效 (#776)；适配 Google AI Studio 新版价格表格 (#765)；关闭外部子智能体时自动停用唤醒钩子 (#757)
+- **stability & platform** 修复版本号比较空值误判 (#736)、Office 预览 XML 属性 `>` 解析 (#730)、CDP 分块读取与回环代理绕过 (#649)、WSL2 路径/中文用户名/WebDAV 凭据 (#650, #737, #769, #781)、Windows 目录联接安装与 UAC 提权重启 (#707, #779) 以及 13 语言静态译文修正 (#784)
 
 ### v2.20.9
 

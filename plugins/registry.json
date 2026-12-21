@@ -15,7 +15,7 @@
       "category": "models",
       "summary": {
         "zh-CN": "将本地配置的第三方供应商模型接入 Antigravity 2.0 对话与代理流程。",
-        "en": "Bridge locally configured third-party supplier models into Antigravity 2.0."
+        "en": "Use locally configured models from third-party providers in Antigravity 2.0."
       },
       "riskNote": {
         "zh-CN": "第三方独立维护插件。请在安装前审阅仓库源码、运行时权限与上游服务条款，Powertools 不对其代码执行或网络请求负责。",
@@ -74,6 +74,60 @@
       "riskNote": {
         "zh-CN": "社区独立维护。仅以 shell:false 启动用户本机已安装的外部 ACP/CLI 进程；只读 agent-commander 配置并读写本插件私有数据目录，不修改 app.asar、Powertools 文件或系统钥匙串，无隐式远程下载。",
         "en": "Independently maintained by the community. Spawns locally installed external ACP/CLI agents with shell:false, reads agent-commander settings read-only, writes only its own plugin_data folder, and never touches app.asar, Powertools files, or OS keyrings."
+      },
+      "legacyCompatible": false,
+      "recommendedNaming": "agy-powertools-mods-*"
+    },
+    {
+      "id": "agy-powertools-mods-chat-images",
+      "name": "agy-powertools-mods-chat-images",
+      "author": "cccccczyi",
+      "repoUrl": "https://github.com/cccccczyi/agy-powertools-mods-chat-images",
+      "releasesUrl": "https://github.com/cccccczyi/agy-powertools-mods-chat-images/releases",
+      "category": "extension",
+      "summary": {
+        "zh-CN": "汇总当前会话图片、安装包、代码与文档，支持顶栏文件墙、源码/大图预览与消息定位。",
+        "en": "Browse images, installers, code, and docs in the current conversation with previews and message jump."
+      },
+      "riskNote": {
+        "zh-CN": "独立开源伴生插件。仅只读扫描本地 ~/.gemini/antigravity/brain/<cid>/ 与本地调试端口，零外网请求，不修改 app.asar 或 Powertools 本体。",
+        "en": "Independently maintained companion mod. Reads ~/.gemini/antigravity/brain/<cid>/ and local DevTools port only; zero outbound network requests and never modifies app.asar."
+      },
+      "legacyCompatible": false,
+      "recommendedNaming": "agy-powertools-mods-*"
+    },
+    {
+      "id": "agy-powertools-mods-auto-skill",
+      "name": "agy-powertools-mods-auto-skill",
+      "author": "buguoshixc",
+      "repoUrl": "https://github.com/buguoshixc/agy-powertools-mods-auto-skill",
+      "releasesUrl": "https://github.com/buguoshixc/agy-powertools-mods-auto-skill/releases",
+      "category": "extension",
+      "summary": {
+        "zh-CN": "零配置踩坑自动沉淀与渐进式 Skill 生长引擎：按 Rule / Skill / 本地 SQLite FTS5 记忆库三层蒸馏，监控 24 KB / 20k tokens Rule 预算并支持 Diff 预览后安全落盘。",
+        "en": "Zero-config pitfall capture and progressive Skill growth engine: 3-tier Rule/Skill/SQLite FTS5 distillation with 24 KB / 20k-token Rule budget monitoring and Diff-reviewed disk writes."
+      },
+      "riskNote": {
+        "zh-CN": "社区独立维护。注册 PostToolUse/Stop Hook（仅追加本地队列）、本地 MCP 与 127.0.0.1 鉴权右侧 Sidecar；只读对话日志、规则与 Powertools ai-providers.json 非敏感元数据；仅经用户 Diff 确认后写入 .agents/rules/、AGENTS.md 托管块或 .agents/skills/；私有 SQLite 存于自身 plugin_data 目录，Phase 1 零外网请求，不碰 app.asar、Powertools 或钥匙串/OAuth 凭据。",
+        "en": "Community-maintained. Registers PostToolUse/Stop hooks, local MCP, and token-authenticated 127.0.0.1 Sidecar. Reads transcripts, rules, and ai-providers.json metadata read-only; writes .agents/rules/, AGENTS.md, or .agents/skills/ only after Diff approval. SQLite stays in plugin_data; zero outbound network; never touches app.asar or keyrings."
+      },
+      "legacyCompatible": false,
+      "recommendedNaming": "agy-powertools-mods-*"
+    },
+    {
+      "id": "agy-powertools-mods-delete-guard",
+      "name": "agy-powertools-mods-delete-guard",
+      "author": "k08255-lxm",
+      "repoUrl": "https://github.com/k08255-lxm/agy-powertools-mods-delete-guard",
+      "releasesUrl": "https://github.com/k08255-lxm/agy-powertools-mods-delete-guard/releases",
+      "category": "extension",
+      "summary": {
+        "zh-CN": "Turbo 模式双层防误删插件：本地零延迟硬熔断高危递归删除，并将其他删除命令交由 Codex 审查模型把关（拒绝转人工确认或无人值守直拒，不覆盖原生 ask/deny）。",
+        "en": "Two-layer delete guard for Turbo mode: local zero-token fuse for destructive recursive deletes plus Codex model review for all other delete commands (attended force_ask or unattended deny, preserving native ask/deny rules)."
+      },
+      "riskNote": {
+        "zh-CN": "社区独立维护（当前仅支持 Windows x64）。注册仅匹配命令类工具的 PreToolUse Hook 与 127.0.0.1 令牌鉴权侧栏 Sidecar；仅读写自身 plugin_data 目录。Release 附件由公开 GitHub Actions 直接从 gravity-guardian v0.6.12 官方包拉取校验并附带 SLSA Attestation（gh attestation verify 可验真）；触发删除审查时只读会话 transcript.jsonl 并经本机 ~/.codex 发起审查；仅在用户手动点击检查更新/安装时访问 api.github.com 与本仓库 releases/download/，强制校验 SHA256SUMS.txt 与 API digest，不执行远程脚本，不静默更新，不修改 app.asar、Powertools 或系统钥匙串。",
+        "en": "Community-maintained companion mod (currently Windows x64 only). Registers a command-only PreToolUse hook and token-authenticated 127.0.0.1 Sidecar UI; writes only to its own plugin_data directory. Release assets are built publicly by GitHub Actions directly from official gravity-guardian v0.6.12 with SLSA provenance attestations (verifiable via gh attestation verify). Reads session transcript.jsonl read-only during delete reviews using existing ~/.codex login; contacts api.github.com and this repo's releases/download/ only on manual update check/install with SHA256SUMS.txt + API digest verification, zero silent updates, zero remote script execution, and no edits to app.asar, Powertools, or OS keyrings."
       },
       "legacyCompatible": false,
       "recommendedNaming": "agy-powertools-mods-*"

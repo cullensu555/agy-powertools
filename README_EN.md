@@ -7,7 +7,7 @@
   <p>
     <a href="https://github.com/cullensu555/agy-powertools/releases"><img src="https://img.shields.io/github/v/release/cullensu555/agy-powertools?label=Release&color=2563eb" height="20" alt="Release" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/github/license/cullensu555/agy-powertools?label=License&color=16a34a" height="20" alt="MIT License" /></a>
-    <img src="https://img.shields.io/badge/Antigravity-2.35%2B-0f172a" height="20" alt="Antigravity 2.35+" />
+    <img src="https://img.shields.io/badge/Antigravity-2.35--2.42%2B-0f172a" height="20" alt="Antigravity 2.35-2.42+" />
     <img src="https://img.shields.io/badge/Node.js-%3E%3D22.13-339933" height="20" alt="Node.js >= 22.13" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20WSL2-475569" height="20" alt="Platform" />
   </p>
@@ -286,6 +286,23 @@ The extensions listed below are maintained and distributed independently by comm
 ---
 
 ## Changelog
+
+### v2.20.14
+
+> Aligned with upstream `v2.20.7` through `v2.20.14` while preserving this fork's pure-Node.js LAN/SSH web gateway, web capability guards, and fork update channel.
+
+**Features**
+- **remote-control** Add live context ring, generation speed, TTFT, Overview turn details, task progress, and subagent stats for single-window Remote Control (`rc~`) conversations without SSH setup (#777)
+- **subagents** Show active and waiting external subagents inline in the single-row composer header with one-click jump to live output, keeping the working beam active (amber while waiting) (#772, #778)
+- **context** Add a 400K preset to the default Context Target setting and per-conversation switcher (#780)
+- **sidebar** Add opt-in toggles to hide the local "This computer" label suffix and require confirmation before archiving conversations or projects (PR #755, PR #768)
+- **ui & providers** Show per-turn stats on `/btw` replies (PR #628); support OpenCode Go session routing headers (#527, #783); raise `custom-i18n.json` limit to 5000 entries (#708); add Chat Images, Auto Skill, and Delete Guard to the companion registry
+
+**Bug Fixes & Performance**
+- **compat** Full Antigravity 2.41 & 2.42 support: recognize non-4 Gemini element display names and merge legacy `Gemini 4 X` with `Gemini X` across stats and pricing (#761, #762, #763, #771, #775), support 2.42 official i18n labels and Linux `antigravity-app` (#747, #754), and show a fallback compatibility notice card with auto-update recovery (#667, #704)
+- **perf** Cut LayerTree/Redux overhead for sidebar running beams and monitor groups (#785), pause composer working beam when hidden/unfocused (#625), and release detached timing labels (#678)
+- **remote-control & pricing & hooks** Fix tilde-delimited `rc~` conversation IDs across beams, hover preview, branching, and drafts (#776); support updated Google AI Studio pricing tables (#765); disable wakeup hook when External Subagents is off (#757)
+- **stability & platform** Guard `compareVersions` null results (#736), fix Office preview XML `>` parsing (#730), chunk CDP bundle fallback (#649), fix WSL2 paths/non-ASCII usernames/WebDAV keyring (#650, #737, #769, #781), Windows junction installs & UAC elevation handoff (#707, #779), and 13-language parent-agent static translations (#784)
 
 ### v2.20.9
 

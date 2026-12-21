@@ -6,17 +6,66 @@ import { flushPendingAnalyticsWrites } from '../../lib/analytics.mjs';
 import { startNativeIntegration } from '../../lib/native-host.mjs';
 import { serveRuntime } from '../../lib/runtime-control.mjs';
 import { handleSidecarExternalWake, isAgentApiWakeAvailable, reconcileDeadWorkerBatches } from '../../lib/external-wakeup.mjs';
-import { installationPaths, repairInstalledWakeupHook } from '../../lib/lifecycle.mjs';
+import { installationPaths, repairInstalledWakeupHook, markHostManagedSidecar, inspectPendingInstallRecovery } from '../../lib/lifecycle.mjs';
 import { createSettingsStore, DEFAULT_SETTINGS } from '../../lib/settings.mjs';
 import { createExchangeRateStore } from '../../lib/pricing.mjs';
 import { configureLaunchers, createColdStartRelaunchCoordinator, isRemoteSshEnvironment, manualLaunchCommand, maybePromptPostUpdateRelaunch, recordDebugPortReady, recordProxyReady, resetProxyAutoRelaunchCircuit, scheduleRelaunchWithDebugPort, verifyRelaunchStarted } from '../../lib/launcher.mjs';
 import { checkProxyPortOpen, destroyProxyPools, inspectProxyRuntime } from '../../lib/proxy.mjs';
 import { startSidecarWebUi } from '../../lib/sidecar-ui.mjs';
 import { createLocalHtmlPreviewStore } from '../../lib/local-html-preview.mjs';
-import { checkForUpdates } from '../../lib/updates.mjs';
-import { startUpdate, updateStatus } from '../../lib/update-manager.mjs';
+import { checkForUpdates, createUpdateCheckStore } from '../../lib/updates.mjs';
+import { createCompatibilityRecoveryCoordinator, startUpdate, updateStatus } from '../../lib/update-manager.mjs';
 
 export { getAppDataDir, listRecentConversations, resolveConversationId, parseSessionData, exportTranscript };
+
+const PLUGIN_VERSION = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
+
+function readOnDiskInstalledVersion(installDir) {
+  let pluginVersion = null;
+  let packageVersion = null;
+  try {
+    const parsed = JSON.parse(readFileSync(join(installDir, 'plugin.json'), 'utf8'));
+    if (typeof parsed?.version === 'string' && parsed.version) pluginVersion = parsed.version;
+  } catch {}
+  try {
+    const parsed = JSON.parse(readFileSync(join(installDir, 'package.json'), 'utf8'));
+    if (typeof parsed?.version === 'string' && parsed.version) packageVersion = parsed.version;
+  } catch {}
+  if (pluginVersion && packageVersion && pluginVersion !== packageVersion) return null;
+  return pluginVersion || packageVersion;
+}
+
+function isPluginEnabledInConfig(configPath) {
+  try {
+    const parsed = JSON.parse(readFileSync(configPath, 'utf8'));
+    return parsed?.plugins?.['agy-powertools']?.enabled === true;
+  } catch {
+    return false;
+  }
+}
+
+export async function waitForStartupInstallRecovery(paths, {
+  loadedVersion = PLUGIN_VERSION,
+  timeoutMs = 4000,
+  pollIntervalMs = 100,
+  inspectRecovery = inspectPendingInstallRecovery,
+  sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
+  now = Date.now
+} = {}) {
+  const deadline = now() + timeoutMs;
+  while (now() < deadline && inspectRecovery(paths).needsRollback) {
+    await sleep(pollIntervalMs);
+  }
+  const stillPending = inspectRecovery(paths).needsRollback;
+  if (!isPluginEnabledInConfig(paths.config)) {
+    return { shouldExit: true, reason: 'disabled', stillPending };
+  }
+  const diskVersion = readOnDiskInstalledVersion(paths.installed);
+  if (!diskVersion || diskVersion !== loadedVersion) {
+    return { shouldExit: true, reason: 'version-mismatch', diskVersion, loadedVersion, stillPending };
+  }
+  return { shouldExit: false, reason: 'ok', diskVersion, loadedVersion, stillPending };
+}
 
 const isDirectRun = (() => {
   if (!process.argv[1]) return false;
@@ -30,6 +79,15 @@ const isDirectRun = (() => {
 
 if (isDirectRun) {
   const paths = installationPaths();
+  markHostManagedSidecar(true);
+  let recoveryScheduled = false;
+  await updateStatus(paths.home, '', undefined, {
+    onRecoveryScheduled: () => { recoveryScheduled = true; }
+  });
+  if (recoveryScheduled) {
+    const recoveryCheck = await waitForStartupInstallRecovery(paths, { loadedVersion: PLUGIN_VERSION });
+    if (recoveryCheck.shouldExit) process.exit(0);
+  }
   const repairWakeup = attempts => {
     try {
       const result = repairInstalledWakeupHook({ installDir: fileURLToPath(new URL('../../', import.meta.url)) });
@@ -37,7 +95,6 @@ if (isDirectRun) {
     } catch (error) { console.warn('[wakeup]', error.message); }
   };
   repairWakeup(12);
-  await updateStatus(paths.home);
   const settings = createSettingsStore(paths.data);
   const fxStore = createExchangeRateStore(paths.data, { home: paths.home, env: process.env });
   const initCurrency = settings.get().currency;
@@ -106,15 +163,37 @@ if (isDirectRun) {
       void attemptBootProxy(0);
     }
   }
+  const version = PLUGIN_VERSION;
+  const updateChecks = createUpdateCheckStore(paths.data, { check: opts => checkForUpdates({ ...opts, home: paths.home }) });
+  updateChecks.setChannel(settings.get().updateChannel);
+  const compatRecovery = createCompatibilityRecoveryCoordinator({
+    currentVersion: version,
+    home: paths.home,
+    settings,
+    updateChecks,
+    remoteSsh,
+    onStatus: message => console.log(`[${new Date().toISOString()}] ${message}`)
+  });
   const stop = startNativeIntegration({
     parseSessionData,
     settings,
+    updateChecks,
     localHtmlPreview,
     getSidecarOrigin: () => sidecarOrigin,
     dataDir: paths.data,
     fxStore,
     home: paths.home,
     onStatus: message => console.log(`[${new Date().toISOString()}] ${message}`),
+    onCompatibilityError(info) {
+      void compatRecovery.report(info).then(res => {
+        if (res && res.action && res.action !== 'skip') {
+          void stop.syncCompatNotice?.().catch(() => {});
+        }
+      }, () => {});
+    },
+    onCompatibilityRecovered() {
+      compatRecovery.reset();
+    },
     onDebugPortReady() {
       const wasConnected = everConnectedDebugPort;
       everConnectedDebugPort = true;
@@ -163,7 +242,6 @@ if (isDirectRun) {
       }
     }
   });
-  const version = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
   const closeWebUi = await startSidecarWebUi({
     version,
     getStatus: async () => {
@@ -208,6 +286,9 @@ if (isDirectRun) {
       if (prev.betaThinkingTranslate && !next.betaThinkingTranslate) stop.purgeTranslateCache?.();
       if ((prev.officePreview && !next.officePreview) || (prev.enabled && !next.enabled)) stop.disposeOfficePreview?.();
       stop.syncTitleRenamer?.();
+      if (prev.enabled !== next.enabled || prev.language !== next.language || prev.updateChannel !== next.updateChannel) {
+        void stop.syncCompatNotice?.().catch(() => {});
+      }
       if (next.currency && next.currency !== 'USD') void fxStore.refresh({ currency: next.currency }).catch(() => {});
       return next;
     },
@@ -249,6 +330,7 @@ if (isDirectRun) {
   const stopWithFlush = async opts => {
     // Stop new watchdog work while the Sidecar drains.
     shuttingDown = true;
+    compatRecovery.dispose();
     stopWatchdog();
     try {
       await stop(opts);

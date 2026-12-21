@@ -11,6 +11,20 @@ import { createExternalAgentService } from '../lib/external-agent.mjs';
 import { createOrUpdateBatch, readBatch, reconcileDeadWorkerBatches } from '../lib/external-wakeup.mjs';
 import { createExternalAgentMcpServer } from '../scripts/external-agent-mcp.mjs';
 
+function isolatedChildEnv(dataDir) {
+  const env = { ...process.env, PLUGIN_DATA: dataDir };
+  for (const key of [
+    'ANTIGRAVITY_CONVERSATION_ID',
+    'ANTIGRAVITY_AGENTAPI_EXE',
+    'ANTIGRAVITY_LS_ADDRESS',
+    'ANTIGRAVITY_CSRF_TOKEN',
+    'ANTIGRAVITY_TRAJECTORY_ID'
+  ]) {
+    delete env[key];
+  }
+  return env;
+}
+
 test('MCP stdio shutdown cancels an in-flight call and its worker without clobbering another process', { timeout: 10_000 }, async t => {
   const dataDir = mkdtempSync(join(tmpdir(), 'agy-mcp-shutdown-'));
   const cwd = join(dataDir, 'workspace');
@@ -57,7 +71,7 @@ test('MCP stdio shutdown cancels an in-flight call and its worker without clobbe
   const startWorker = waitMs => {
     const entry = fileURLToPath(new URL('../scripts/external-agent-mcp.mjs', import.meta.url));
     const child = spawn(process.execPath, [entry], {
-      env: { ...process.env, PLUGIN_DATA: dataDir },
+      env: isolatedChildEnv(dataDir),
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true
     });

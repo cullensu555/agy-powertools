@@ -1196,8 +1196,14 @@ test('sidebar monitor decorates running rows with flowing beam, hides only 4-dot
   assert.match(css, /\[data-agy-sb-palette="accent"\][^{]*\.agy-sb-slide[^{]*\{[^}]*animation:none;[^}]*filter:none;/);
   assert.match(css, /\[data-agy-sb-palette="quota"\][^{]*\.agy-sb-slide[^{]*\{[^}]*animation:none;[^}]*filter:none;/);
   assert.match(css, /\[data-agy-sb-state="waiting"\] \.agy-sb-slide[^{]*\{[^}]*animation:none;[^}]*filter:none;/);
+  assert.match(css, /\.agy-sb-beam-layer\{[^}]*contain:layout style paint;/);
+  assert.match(css, /\.agy-sb-beam-glow\{[^}]*contain:layout style paint;/);
+  assert.match(css, /\.agy-sb-beam-border\{[^}]*contain:layout style paint;/);
   assert.match(css, /html\[data-agy-sb-style="pulse-inner"\][^{]*\.agy-sb-beam-glow \.agy-sb-fade\{[^}]*transparent 10px[^}]*transparent 16px[^}]*mask-composite:add/);
-  assert.match(css, /html\[data-agy-sb-style="pulse-inner"\][^{]*\.agy-sb-plume\{[^}]*filter:blur\(7px\) saturate\(1\.3\);[^}]*opacity:\.3;/);
+  assert.match(css, /html\[data-agy-sb-style="pulse-inner"\][^{]*\.agy-sb-plume\{[^}]*filter:saturate\(1\.3\);[^}]*opacity:\.34;/);
+  assert.doesNotMatch(css, /html\[data-agy-sb-style="pulse-inner"\][^{]*\.agy-sb-plume\{[^}]*blur\(/);
+  assert.match(css, /\.pt-run-spinner-dot\{animation:agy-run-dot-pulse 1\.2s steps\(1,end\) infinite\}/);
+  assert.match(css, /@keyframes agy-run-dot-pulse\{\s*0%,24\.99%\{opacity:\.95\}\s*25%,100%\{opacity:\.28\}\s*\}/);
   assert.match(css, /html\[data-agy-sb-style="pulse-outside"\] \[data-agy-sb-running="true"\]\{[^}]*overflow:visible!important/);
   assert.match(css, /html\[data-agy-sb-style="pulse-outside"\] \.pt-run-list\{[^}]*padding:4px 4px;[^}]*gap:4px;/);
   assert.match(css, /html\[data-agy-sb-style="pulse-outside"\][^{]*\.agy-sb-beam-glow\{[^}]*inset:-4px -3px;[^}]*padding:4px 3px;[^}]*border-radius:11px \/ 12px;[^}]*z-index:-1;[^}]*mask-composite:exclude/);
@@ -4114,4 +4120,57 @@ test('ConversationContextMenu removes the clipboard fallback textarea when execC
 
   assert.deepEqual(copyAttempts, [{ command: 'copy', values: ['conv-uuid-42'] }]);
   assert.equal(menu.textareas.size, 0);
+});
+
+test('Issue #785: sidebarCacheState stays stable on /c/<id> routes across unrelated Redux slices and activeChildStatusMap resolves children in one pass', () => {
+  const summaries = {
+    'chat-a': { status: 2, summary: 'Main chat', lastModifiedTime: { seconds: 100 } },
+    'sub-1': { status: 4, parentConversationId: 'chat-a', waitingSteps: [{ stepIndex: 1 }], lastModifiedTime: { seconds: 101 } }
+  };
+  const projects = {};
+  const localLastViewedTimes = {};
+  let unrelatedCounter = 0;
+  let rootState = {
+    trajectorySummaries: { summaries },
+    projects: { projects },
+    conversation: { localLastViewedTimes },
+    unrelated: { tick: unrelatedCounter }
+  };
+  const reduxStore = { getState: () => rootState, dispatch() {}, subscribe: () => () => {} };
+  const rootEl = {
+    '__reactFiber$perf': {
+      tag: 10, type: {}, memoizedProps: { value: { store: reduxStore } }, return: null
+    }
+  };
+  const ctx = vm.createContext({
+    location: { pathname: '/c/chat-a', search: '' },
+    document: {
+      querySelector: sel => sel === '[data-testid="side-question-tab-conversation"]' ? null : rootEl,
+      querySelectorAll: () => []
+    }
+  });
+  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), ctx);
+  const adapter = ctx.__agyNativeAdapter;
+
+  const runTok1 = adapter.sidebarCacheState('running');
+  const unreadTok1 = adapter.sidebarCacheState('unread');
+  assert.ok(runTok1, 'running cache token should not return null merely because pathname is /c/<id>');
+  assert.ok(unreadTok1);
+
+  // Unrelated Redux slice dispatch replaces rootState without changing summaries/projects/localLastViewedTimes
+  rootState = { ...rootState, unrelated: { tick: ++unrelatedCounter } };
+  assert.equal(adapter.sidebarCacheState('running'), runTok1, 'running cache token stays stable across unrelated Redux dispatches');
+  assert.equal(adapter.sidebarCacheState('unread'), unreadTok1, 'unread cache token stays stable across unrelated Redux dispatches');
+
+  // Replacing summaries reference invalidates both tokens cleanly
+  rootState = { ...rootState, trajectorySummaries: { summaries: { ...summaries } } };
+  assert.notEqual(adapter.sidebarCacheState('running'), runTok1);
+  assert.notEqual(adapter.sidebarCacheState('unread'), unreadTok1);
+
+  // Single-pass activeChildStatusMap captures active root and waiting child accurately
+  const map = adapter.activeChildStatusMap(['chat-a'], 'chat-a');
+  assert.equal(map.get('chat-a'), 'waiting');
+  assert.equal(map.get('sub-1'), 'waiting');
+
+  adapter.dispose();
 });

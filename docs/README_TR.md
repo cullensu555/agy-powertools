@@ -8,7 +8,7 @@
     <a href="https://github.com/cullensu555/agy-powertools/releases"><img src="https://img.shields.io/github/v/release/cullensu555/agy-powertools?label=Release&color=2563eb" height="20" alt="Release" /></a>
     <a href="https://github.com/cullensu555/agy-powertools/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/cullensu555/agy-powertools/ci.yml?label=CI" height="20" alt="CI" /></a>
     <a href="../LICENSE"><img src="https://img.shields.io/github/license/cullensu555/agy-powertools?label=License&color=16a34a" height="20" alt="MIT License" /></a>
-    <img src="https://img.shields.io/badge/Antigravity-2.33--2.40%2B-0f172a" height="20" alt="Antigravity 2.33-2.40+" />
+    <img src="https://img.shields.io/badge/Antigravity-2.33--2.42%2B-0f172a" height="20" alt="Antigravity 2.33-2.42+" />
     <img src="https://img.shields.io/badge/Node.js-%3E%3D22.13-339933" height="20" alt="Node.js >= 22.13" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20WSL2-475569" height="20" alt="Platform" />
   </p>
@@ -318,32 +318,103 @@ Aşağıdaki uzantılar topluluk yazarları tarafından bağımsız olarak geli�
 
 ## Sürüm Notları
 
+### v2.20.14
+
+**Yeni Özellikler**
+- **remote-control** Tek pencereli Remote Control (`rc~`) oturumları için SSH kurulumu olmadan canlı bağlam halkası, üretim hızı, TTFT, Genel Bakış tur detayları, görev ilerlemesi ve alt ajan istatistikleri eklendi (#777)
+- **subagents** Arka planda çalışan veya yanıt bekleyen harici alt ajanlar giriş kutusu üstündeki tek satırlık çubukta gösterilir, tek tıkla canlı çıktıyı açar ve giriş ışığıyla eşzamanlı çalışır (#772, #778)
+- **context** Bağlam Hedefi varsayılan ayarına ve sohbet içi geçiş çubuğuna 400K seçeneği eklendi (#780)
+- **providers** OpenCode Go isteklerine yalıtılmış oturum başlıkları eklenerek sağlayıcı hız sınırı redleri önlendi (#527, #783)
+
+**Hata Düzeltmeleri**
+- **remote-control** Tilde içeren Remote Control (`rc~`) sohbet kimliklerinde kenar çubuğu ışığı, giriş ışığı, üzerine gelme önizlemesi, ön yükleme, dallanma ve taslak ayrımının bozulması düzeltildi (PR #776)
+- **sidebar** Kenar çubuğu çalışma ışığı ve izleme grubunun çizim yükü ile durum önbelleği iyileştirilerek CPU ve GPU kullanımı belirgin biçimde düşürüldü (#785)
+- **install** Windows kullanıcı klasörü ASCII dışı gerçek bir dizine bağlanan dizin bağlantısı olduğunda kurulum ve uygulama içi güncellemenin başarısız olması düzeltildi (#779)
+- **wsl** WSL2 ortamında Windows kullanıcı adı ASCII dışı karakter içerdiğinde hata ayıklama bağlantı noktası yolunun çözülememesi düzeltildi (PR #781)
+- **i18n** 13 dilin tamamında "Message from parent agent" sabit çevirisi düzeltildi (#784)
+
+### v2.20.13
+
+**Hata Düzeltmeleri**
+- **models** Eski "Gemini 4 X" ve güncel "Gemini X" model adları Özet, İstekler, Fiyatlar ve filtrelerde tek bir model altında birleştirildi (#771, PR #775)
+
+### v2.20.12
+
+**Yeni Özellikler**
+- **sidebar** Sohbetleri veya projeleri arşivlemeden önce onay penceresi gösterme seçeneği eklendi (varsayılan kapalı, yanlışlıkla arşivlemeyi önlemek için odak İptal düğmesinde başlar) (PR #768)
+- **plugins** Topluluk yardımcı eklenti dizinine Delete Guard (Turbo modu için iki katmanlı silme koruması, şu an Windows x64) eklendi (PR #773)
+
+**Hata Düzeltmeleri**
+- **pricing** Google AI Studio fiyat sayfasının yeni tablo biçimi desteklenerek Stable kanalında fiyat yenileme hatası giderildi (PR #765)
+- **webdav** WSL altında WebDAV parolasının Windows Kimlik Bilgisi Yöneticisine kaydedilememesi sorunu giderildi (#767, PR #769)
+
+<details>
+<summary>v2.20.11 / v2.20.0</summary>
+
+### v2.20.11
+
+**Hata Düzeltmeleri**
+- **pricing** Antigravity 2.42.0 sürümündeki "4" içermeyen Gemini model adları ve yerleşik Gemini Helium resmi taban fiyatı desteklenerek boş maliyet ve duran kota bütçesi hesabı düzeltildi (#763, PR #762)
+- **routing** "4" içermeyen Gemini görünen adları eşleşen yanıt modelleriyle birlikte tanınarak hatalı çapraz aile uyarıları giderildi (#761, PR #762)
+- **accounts** Aynı eşleştirme ücretsiz hesap korumalarına ve hesap model uyumluluk kontrollerine uygulandı (PR #762)
+- **hooks** Harici alt ajanlar kapalıyken uyandırma kancası otomatik devre dışı bırakılarak normal MCP çağrılarındaki gereksiz Node başlatmaları önlendi (#757)
+- **i18n** Antigravity 2.42.0 resmi çok dilli çalışma süresi etiketleri ve kenar çubuğu yerel bilgisayar alt başlığı gizleme desteği eklendi
+
+### v2.20.10
+
+**Yeni Özellikler**
+- **sidebar** Sol kenar çubuğundaki yerel proje ve sohbetlerdeki "This computer" ekini gizlemek için isteğe bağlı ayar (varsayılan kapalı) eklendi, proje adları için daha fazla alan açıldı (PR #755)
+- **plugins** Topluluk eşlikçi eklenti dizinine Auto Skill (sorun kaydı ve kademeli Skill yönetimi) eklendi (PR #727)
+
+**Hata Düzeltmeleri**
+- **linux** Antigravity 2.42.0 ile Linux yürütülebilir dosyasının ve masaüstü girişinin `antigravity-app` olarak yeniden adlandırılması desteklendi, algılama ve başlatma kurtarma düzeltildi (#747, PR #754)
+- **preview** Tırnak içindeki belge özniteliklerinde kaçışsız `>` karakteri bulunduğunda Office önizlemesinin hata vermesi düzeltildi (PR #730)
+- **wsl** Sürücü kökünden sonra seçenek ayırıcısı gelmediğinde WSL sürücü bağlama ayrıştırmasının hatalı eşleşmesi düzeltildi (PR #737)
+- **update** Sürüm karşılaştırmalarının geçersiz sürüm dizelerini geçerli sıralama olarak değerlendirmesi düzeltildi (PR #736)
+
 ### v2.20.9
 
-**Uyumluluk düzeltmesi (önemli)**
-- **Antigravity 2.41 desteği**: Antigravity 2.41'e güncelledikten sonra Powertools arayüzünün tamamen kaybolmasını düzeltir. 2.41 yeniden paketlenirken dahili bir ipucu bileşeninin adı değişti; eklenti eski adla aradı, bulamadı ve yüklemeyi bıraktı. Artık iki ad da kabul ediliyor.
+**Yeni özellikler**
+- **i18n** Özel çeviri sözlüğü sınırı 5000 kayda çıkarıldı ve sınır aşıldığında kırpma uyarısı eklendi (#708, PR #711)
+- **plugins** Topluluk eşlikçi eklenti dizinine Chat Images (sohbet görsel ve dosya önizleme ile mesaja atlama) eklendi (PR #703)
+
+**Düzeltmeler**
+- **compat** İstemci güncellemesi uyumluluğu bozduğunda ana pencerenin sağ alt köşesinde tek tıkla güncelleme ve katlanabilir tanılama içeren bağımsız uyarı kartı gösterilir (#704, PR #710)
+- **update** Ana bilgisayar tarafından yönetilen arka plan hizmeti güncellemede başarısız olduğunda kurtarma işlemi bekleme süresi ve deneme sınırı olan ayrı bir sürece devredilir (#693, PR #695)
+- **windows** Yönetici yetkisiyle çalışan Antigravity istemcisini yeniden başlatırken isteğe bağlı yönetici yükseltme devri desteklendi (#706, PR #707)
+- **native** Yerel arayüz kaynakları doğrudan okunamadığında her zaman parçalı okumaya geçilir, tanılama çıktısına hata ayıklama bağlantı noktası erişilebilirliği eklenir ve yerel isteklerde sızan ortam vekilleri atlanır (#649)
+- **accounts** Linux anahtarlığında kimlik bilgisi okunurken UTF-8 çözümleme hatası oluşursa ham bayt okumaya otomatik geçilir (#701, PR #705)
+- **accounts** Hesabın model desteği kontrol edilirken kota grupları da iletilerek gruplar arası yanlış değerlendirmeler düzeltildi (PR #700)
+- **ui** Sağ yardımcı bölmedeki eşlikçi eklenti panelleri algılanarak komşu sekme geçişlerinden hariç tutuldu (#691, PR #696)
+- **composer** SSH uzak pencerelerinde 1 MB boyutuna kadar yapıştırılan uzun metinlerin otomatik olarak `.txt` eki olarak eklenmesine izin verildi (#713, PR #716)
+- **proxy** Vekil atlama kurallarında birden fazla joker içeren `*.` ve noktayla başlayan alan adı kalıpları desteklendi (PR #699)
+- **plugins** Eşlikçi eklentiler için son tur bağlam kullanımı ile toplam oturum kullanımı birbirinden ayrıldı (#697, PR #698)
 
 ### v2.20.8
 
-**Düzeltmeler**
-- **Web'de Powertools arayüzü kaybolması**: Antigravity 2.40'ta web erişiminde Powertools girişinin ve panelinin hiç görünmemesi sorununu düzeltir. Web tarafında masaüstü gibi hata ayıklama kanalı yoktur ve closure içindeki yerel bileşen sembollerini okuyamaz; artık geçit `/main.js` yönlendirilirken kapsam dışa aktarımı ekler ve arayüzü geri getirir.
-- **Web'de "Bağlantı kesildi"**: ayarlar sayfasında "Bağlantı kesildi" uyarısını ve veri kartlarının iskelet görünümünde kalmasını düzeltir — web istek aktarım katmanı hiç bağlanmamıştı.
-- **Düşünme çevirisi hatası**: çevrilmiş metnin altında kırmızı "method is not defined" mesajını düzeltir.
-- **Aralıklı enjeksiyon eksikliği**: ana sayfa yüklendiğinde Powertools betiğinin ara sıra enjekte edilmemesini düzeltir; iki tanılama günlüğü eklendi.
+**Yeni özellikler**
+- **ui** Sağdaki `/btw` yan sohbet yanıtlarının altında tur bazlı istatistikler (süre, token ve hız) gösterilir (PR #628)
 
-**Yeni**
-- **Web, masaüstünün "düşünme bloklarını varsayılan olarak aç" ayarını izler**: masaüstünde açıldığında web de ayrı bir yapılandırma olmadan otomatik olarak açar.
+**Düzeltmeler**
+- **update** İstemci yükseltmesi arayüz uyumsuzluğuna yol açtığında arka plan hizmetinin aynı ana sürümdeki uyumlu güncellemeyi hız sınırı beklemesi ve geri alma korumasıyla otomatik yüklemesine olanak tanır (PR #667)
+- **ui** Dar veya bölünmüş pencereler arasında geçiş yaparken sağ Genel Bakış katmanının otomatik açılması durduruldu (#654, PR #664)
+- **sidebar** Kenar çubuğu proje sohbet sınırı değişikliklerinin uygulanmaması ve yerelleştirilmiş arayüzlerde konum bulma hatası düzeltildi, sınır değiştiğinde açık gruplar sıfırlanır (#671, PR #674)
+- **ssh** SSH ve WSL2 bağlantılarında arayüz kaynakları parça parça alınıp ilk hata korunur, eşzamanlı uzak kullanım istekleri birleştirilip zaman aşımı sıkılaştırılır (#636, #672, PR #686)
+- **wsl** WSL2 sohbetlerinde "Klasörde Göster" kullanıldığında yollar Windows Gezgini ile düzgün açılır (#650)
+- **windows** Yönlendirilmiş Masaüstü, Ortak ve Başlangıç klasörlerindeki kısayollar da taranır, geri yüklemede yalnızca Powertools parametreleri kaldırılır ve alt ajan uyandırma ortamı otomatik onarılır (#547, PR #629, PR #690)
+- **macos** Terminalden devralınan SSH değişkenleri yüzünden yerel masaüstü pencerelerinin uzak SSH oturumu sanılması önlendi (PR #663)
+- **subagents** Açıkça ayarlanmadığında OpenAI uyumlu sağlayıcılar için çıktı token sınırı alanında otomatik yeniden deneme geri getirildi (#680, PR #683)
+- **translation** Toplu yapay zeka özet çevirisinde paralel bir istek başarısız olduğunda diğerleri hemen iptal edilir ve Tayca, Arapça ve Yunanca başlıklardaki tüm Unicode harfleri doğru sayılır (#681, PR #684)
+- **sync** Çok cihazlı eşitlemede özel dış ACP dizini filtrelemesi, elle yenileme bekleme süresi, kapatma/bağlanma yarışı ve Windows güncelleme dizin temizleme hatası düzeltildi (#682, PR #685)
+- **i18n** Çince worktree ve sohbet menüsü etiketleri netleştirildi, İngilizce arayüz metinleri, yedek metinler ve çoğul biçimler iyileştirildi (PR #641, PR #642)
+- **perf** Bağlantısı kopan süre ölçüm düğümleri temizlendi ve uzun sohbetlerde takılma ile bellek artışını azaltmak için sık sohbet yenilemeleri birleştirildi (#678)
 
 ### v2.20.7
 
-**Uyumluluk düzeltmesi (önemli)**
-- **Antigravity 2.40 desteği**: Antigravity 2.40'a yükseltme sonrası Powertools arayüzünün tamamen kaybolması giderildi. Üç kök neden: ana pencerenin hata ayıklama hedefi `https://127.0.0.1:<port>` yerine `http://127.0.0.1:58658` oldu, bu nedenle yalnızca `https:` arayan eski algılama pencereyi hiç bulamıyordu; 2.39'dan beri istemci ana betiğini Closure IIFE içine alıyor ve iç semboller artık `globalThis` üzerinde yayımlanmıyor, bu sürüm eksik kapsam köprüsünü ekliyor; 2.40 paketi yeniden paketlediği için sembol imzaları değişti ve bağlama taraması güncellendi.
-- **Paket bütünlüğü**: Derlemenin `ui/office-vendor-entry.js` dosyasını atlaması düzeltildi; bu dosya eksik olduğunda Office önizlemesi bozuluyordu.
-
-**Ayrıca düzeltildi**
-- Web erişimi bölümüne 28 metnin 10 dilde çevirisi eklendi; belgelere Tayca kılavuz ve tema notları eklendi.
-
-> 2.20.4 ile 2.20.6 arası upstream senkronizasyonudur; ayrıntılar için upstream sürüm notlarına bakın.
+**Düzeltmeler**
+- **native** Antigravity 2.41.0 ve 2.41.1 desteği eklendi; güncelleme sonrasında araç ipuçları ve kenar çubuğu sohbet listesi bozulduğu için eklenti arayüzünün yüklenmemesi sorunu giderildi (#648, #660, PR #651, PR #653)
+- **stability** Uyumluluk hatası sonrasında arayüz betiğinin arka planda tekrar tekrar enjekte edilmesi durdurularak bellek artışı ve istemci çökmesi önlendi (#661, PR #662)
+- **perf** Giriş kutusundaki parlayan çerçeve daraltıldığında, ekran dışına çıktığında veya pencere odak kaybettiğinde duraklatılır ve GPU kullanımını azaltmak için ayarlanan kare hızına uyar (#625)
 
 ### v2.20.6
 
@@ -377,9 +448,6 @@ Aşağıdaki uzantılar topluluk yazarları tarafından bağımsız olarak geli�
 
 **Düzeltmeler**
 - **native** Antigravity 2.40.0 desteği eklendi. Güncellemeden sonra eklenti arayüzünün görünmeyip Antigravity penceresini beklerken takılı kalması düzeltildi (#573, PR #591)
-
-<details>
-<summary>v2.20.3 / v2.20.0</summary>
 
 ### v2.20.3
 

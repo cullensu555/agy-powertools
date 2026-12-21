@@ -12,7 +12,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {gzipSync} from 'node:zlib';
 import vm from 'node:vm';
 import {collectPackage,writePackage,encodePackage,decodePackage,validatePackage,sha256,releaseName} from '../lib/package.mjs';
-import {installationPaths,maintenancePaths,installPlugin,uninstallPlugin,updateInstalledComponentSettings,atomicJson,assertOwnedPath,recoverInterruptedInstall,removeTreeEntries,repairInstalledWakeupHook} from '../lib/lifecycle.mjs';
+import {installationPaths,maintenancePaths,installPlugin,uninstallPlugin,updateInstalledComponentSettings,atomicJson,assertOwnedPath,recoverInterruptedInstall,removeTreeEntries,repairInstalledWakeupHook,markHostManagedSidecar,isHostManagedSidecar,inspectPendingInstallRecovery,isMaintenanceLockBusy} from '../lib/lifecycle.mjs';
 import {runUpdateJob,runUpdateWorkerCli,updateStatus,updateState,startUpdate} from '../lib/update-manager.mjs';
 import {serveRuntime,stopRuntimes,waitForRuntime,runtimeRecords} from '../lib/runtime-control.mjs';
 import { createSettingsStore } from '../lib/settings.mjs';
@@ -97,6 +97,7 @@ test('update verification preserves the compatibility error in state and worker 
 test('Issue #479: lifecycle installs the wakeup hook with absolute paths and a verified receipt', async t => {
   const s = sandbox('agy hook 路径-');
   t.after(s.clean);
+  createSettingsStore(s.paths.data).set({ externalSubagents: true });
   await installPlugin({ bundle: original, home: s.home, stop });
 
   const hooksBytes = readFileSync(join(s.paths.installed, 'hooks.json'));
@@ -136,6 +137,7 @@ test('Issue #479: lifecycle installs the wakeup hook with absolute paths and a v
 test('Issue #479: staged hook uses the installer Node path and POSIX shell quoting for macOS', async t => {
   const s = sandbox("agy hook's path-");
   t.after(s.clean);
+  createSettingsStore(s.paths.data).set({ externalSubagents: true });
   const execPath = join(s.root, "Node's folder", 'bin', 'node');
   await installPlugin({ bundle: original, home: s.home, stop, platform: 'darwin', execPath });
   const config = JSON.parse(readFileSync(join(s.paths.installed, 'hooks.json'), 'utf8'));
@@ -148,6 +150,7 @@ test('Issue #479: staged hook uses the installer Node path and POSIX shell quoti
 test('Issue #554: a macOS hook run by the Electron helper sets ELECTRON_RUN_AS_NODE', async t => {
   const s = sandbox();
   t.after(s.clean);
+  createSettingsStore(s.paths.data).set({ externalSubagents: true });
   const execPath = '/Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper';
   await installPlugin({ bundle: original, home: s.home, stop, platform: 'darwin', execPath });
   const config = JSON.parse(readFileSync(join(s.paths.installed, 'hooks.json'), 'utf8'));
@@ -155,9 +158,47 @@ test('Issue #554: a macOS hook run by the Electron helper sets ELECTRON_RUN_AS_N
   assert.ok(command.startsWith(`ELECTRON_RUN_AS_NODE=1 '${execPath}' `), command);
 });
 
+test('Windows wakeup hook sets ELECTRON_RUN_AS_NODE=1 for Electron and omits it for Node runtimes', async t => {
+  const cleanEnv = { APPDATA: '', USERPROFILE: '' };
+  for (const [label, execPath, expectedPrefix] of [
+    [
+      'Antigravity.exe',
+      'C:\\Users\\Alice\\AppData\\Local\\Programs\\antigravity\\Antigravity.exe',
+      'set "ELECTRON_RUN_AS_NODE=1" && "C:\\Users\\Alice\\AppData\\Local\\Programs\\antigravity\\Antigravity.exe"'
+    ],
+    [
+      'node.exe',
+      'C:\\Program Files\\nodejs\\node.exe',
+      '"C:\\Program Files\\nodejs\\node.exe"'
+    ],
+    [
+      'agy-node.cmd',
+      'C:\\Users\\Alice\\AppData\\Roaming\\Antigravity\\bin\\agy-node.cmd',
+      '"C:\\Users\\Alice\\AppData\\Roaming\\Antigravity\\bin\\agy-node.cmd"'
+    ],
+    [
+      'percent-escaped path fallback to node',
+      'C:\\Users\\100%\\Antigravity.exe',
+      'node'
+    ]
+  ]) {
+    await t.test(label, async t => {
+      const s = sandbox();
+      t.after(s.clean);
+      createSettingsStore(s.paths.data).set({ externalSubagents: true });
+      await installPlugin({ bundle: original, home: s.home, stop, platform: 'win32', env: cleanEnv, execPath });
+      const config = JSON.parse(readFileSync(join(s.paths.installed, 'hooks.json'), 'utf8'));
+      const { command } = config['agy-powertools/external-wakeup'].PreToolUse[0].hooks[0];
+      const scriptPath = join(s.paths.installed, 'scripts', 'external-worker-hook.mjs');
+      assert.equal(command, `${expectedPrefix} "${scriptPath}"`);
+    });
+  }
+});
+
 test('reinstalling over a legacy unprefixed Electron wakeup hook re-patches hooks.json and preserves custom wrappers', async t => {
   const s = sandbox();
   t.after(s.clean);
+  createSettingsStore(s.paths.data).set({ externalSubagents: true });
   const source = join(s.root, 'legacy-installed');
   writePackage(original, source);
 
@@ -185,27 +226,60 @@ test('reinstalling over a legacy unprefixed Electron wakeup hook re-patches hook
   await installPlugin({ source, home: s.home, stop, platform: 'linux', execPath: '/usr/bin/node' });
   const customConfig = JSON.parse(readFileSync(join(s.paths.installed, 'hooks.json'), 'utf8'));
   assert.equal(customConfig['agy-powertools/external-wakeup'].PreToolUse[0].hooks[0].command, wrapper);
+
+  const cleanEnv = { APPDATA: '', USERPROFILE: '' };
+  const winExe = 'C:\\Users\\Alice\\AppData\\Local\\Programs\\antigravity\\Antigravity.exe';
+  staleConfig['agy-powertools/external-wakeup'].PreToolUse[0].hooks[0].command =
+    `"${winExe}" "C:\\stale\\scripts\\external-worker-hook.mjs"`;
+  writeFileSync(staleHooksPath, JSON.stringify(staleConfig, null, 2) + '\n');
+  await installPlugin({ source, home: s.home, stop, platform: 'win32', env: cleanEnv, execPath: winExe });
+  const winRepairedBytes = readFileSync(join(s.paths.installed, 'hooks.json'));
+  const winRepairedConfig = JSON.parse(winRepairedBytes.toString('utf8'));
+  assert.equal(
+    winRepairedConfig['agy-powertools/external-wakeup'].PreToolUse[0].hooks[0].command,
+    `set "ELECTRON_RUN_AS_NODE=1" && "${winExe}" "${scriptPath}"`
+  );
+  const winReceipt = JSON.parse(readFileSync(join(s.paths.installed, '.agy-install.json'), 'utf8'));
+  assert.equal(winReceipt.files.find(file => file.path === 'hooks.json').sha256, sha256(winRepairedBytes));
+
+  const winWrapper = '"C:\\tools\\custom-wrapper.exe" "C:\\stale\\scripts\\external-worker-hook.mjs"';
+  staleConfig['agy-powertools/external-wakeup'].PreToolUse[0].hooks[0].command = winWrapper;
+  writeFileSync(staleHooksPath, JSON.stringify(staleConfig, null, 2) + '\n');
+  await installPlugin({
+    source, home: s.home, stop, platform: 'win32', env: cleanEnv,
+    execPath: 'C:\\Program Files\\nodejs\\node.exe'
+  });
+  const winCustomConfig = JSON.parse(readFileSync(join(s.paths.installed, 'hooks.json'), 'utf8'));
+  assert.equal(winCustomConfig['agy-powertools/external-wakeup'].PreToolUse[0].hooks[0].command, winWrapper);
 });
 
 test('repairInstalledWakeupHook heals unprefixed Electron commands from legacy updaters and stays idempotent', async t => {
-  for (const [platform, exe] of [
-    ['linux', '/opt/antigravity/antigravity'],
-    ['darwin', "/Applications/Antigravity.app/Contents/Frameworks/Antigravity's Helper.app/Contents/MacOS/Antigravity Helper"]
+  const cleanEnv = { APPDATA: '', USERPROFILE: '' };
+  for (const [platform, exe, initialNode] of [
+    ['linux', '/opt/antigravity/antigravity', '/usr/bin/node'],
+    ['darwin', "/Applications/Antigravity.app/Contents/Frameworks/Antigravity's Helper.app/Contents/MacOS/Antigravity Helper", '/usr/bin/node'],
+    ['win32', 'C:\\Users\\Alice\\AppData\\Local\\Programs\\antigravity\\Antigravity.exe', 'C:\\Program Files\\nodejs\\node.exe'],
+    ['win32', 'C:\\Program Files\\Antigravity\\Antigravity.exe', 'C:\\Program Files\\nodejs\\node.exe']
   ]) {
-    await t.test(platform, async t => {
+    await t.test(`${platform}:${exe}`, async t => {
       const s = sandbox();
       t.after(s.clean);
-      await installPlugin({ bundle: original, home: s.home, stop, platform, execPath: '/usr/bin/node' });
+      createSettingsStore(s.paths.data).set({ externalSubagents: true });
+      await installPlugin({ bundle: original, home: s.home, stop, platform, env: cleanEnv, execPath: initialNode });
 
       const hooksPath = join(s.paths.installed, 'hooks.json');
       const scriptPath = join(s.paths.installed, 'scripts', 'external-worker-hook.mjs');
-      const quotedExe = `'${exe.replaceAll("'", "'\\''")}'`;
-      const quotedScript = `'${scriptPath.replaceAll("'", "'\\''")}'`;
+      const legacyCommand = platform === 'win32'
+        ? `"${exe}" "${scriptPath}"`
+        : `'${exe.replaceAll("'", "'\\''")}' '${scriptPath.replaceAll("'", "'\\''")}'`;
+      const expectedCommand = platform === 'win32'
+        ? `set "ELECTRON_RUN_AS_NODE=1" && ${legacyCommand}`
+        : `ELECTRON_RUN_AS_NODE=1 ${legacyCommand}`;
       const cfg = JSON.parse(readFileSync(hooksPath, 'utf8'));
-      cfg['agy-powertools/external-wakeup'].PreToolUse[0].hooks[0].command = `${quotedExe} ${quotedScript}`;
+      cfg['agy-powertools/external-wakeup'].PreToolUse[0].hooks[0].command = legacyCommand;
       writeFileSync(hooksPath, JSON.stringify(cfg, null, 2) + '\n');
 
-      const repair = () => repairInstalledWakeupHook({ home: s.home, installDir: s.paths.installed, platform });
+      const repair = () => repairInstalledWakeupHook({ home: s.home, installDir: s.paths.installed, platform, env: cleanEnv, exists: () => false });
       const receiptPath = join(s.paths.installed, '.agy-install.json');
       const legacyReceipt = JSON.parse(readFileSync(receiptPath, 'utf8'));
       const originalBytes = readFileSync(hooksPath);
@@ -215,7 +289,7 @@ test('repairInstalledWakeupHook heals unprefixed Electron commands from legacy u
       atomicJson(receiptPath, legacyReceipt);
       const first = repair();
       assert.equal(first.repaired, true);
-      assert.equal(first.command, `ELECTRON_RUN_AS_NODE=1 ${quotedExe} ${quotedScript}`);
+      assert.equal(first.command, expectedCommand);
 
       const repairedBytes = readFileSync(hooksPath);
       const repairedCfg = JSON.parse(repairedBytes.toString('utf8'));
@@ -232,12 +306,217 @@ test('repairInstalledWakeupHook heals unprefixed Electron commands from legacy u
   // Healthy node commands and git checkouts must be left untouched.
   const s = sandbox();
   t.after(s.clean);
+  createSettingsStore(s.paths.data).set({ externalSubagents: true });
   await installPlugin({ bundle: original, home: s.home, stop, platform: 'linux', execPath: '/usr/bin/node' });
   const healthy = repairInstalledWakeupHook({ home: s.home, installDir: s.paths.installed, platform: 'linux' });
   assert.equal(healthy.repaired, false);
   assert.equal(healthy.reason, 'already-valid');
   assert.equal(repairInstalledWakeupHook({ installDir: resolve('.'), platform: 'linux' }).reason, 'source-destination');
-  assert.equal(repairInstalledWakeupHook({ installDir: s.paths.installed, platform: 'win32' }).reason, 'non-posix');
+  assert.equal(repairInstalledWakeupHook({ installDir: resolve('.'), platform: 'win32' }).reason, 'source-destination');
+
+  // Healthy Windows node.exe commands and custom wrappers must be left untouched.
+  const winHealthySandbox = sandbox();
+  t.after(winHealthySandbox.clean);
+  createSettingsStore(winHealthySandbox.paths.data).set({ externalSubagents: true });
+  await installPlugin({
+    bundle: original, home: winHealthySandbox.home, stop, platform: 'win32',
+    env: cleanEnv, execPath: 'C:\\Program Files\\nodejs\\node.exe'
+  });
+  assert.deepEqual(
+    repairInstalledWakeupHook({ home: winHealthySandbox.home, installDir: winHealthySandbox.paths.installed, platform: 'win32' }),
+    { repaired: false, reason: 'already-valid' }
+  );
+  const winHooksPath = join(winHealthySandbox.paths.installed, 'hooks.json');
+  const winCfg = JSON.parse(readFileSync(winHooksPath, 'utf8'));
+  winCfg['agy-powertools/external-wakeup'].PreToolUse[0].hooks[0].command =
+    `"C:\\tools\\custom-wrapper.exe" "${join(winHealthySandbox.paths.installed, 'scripts', 'external-worker-hook.mjs')}"`;
+  const winWrapperBytes = Buffer.from(JSON.stringify(winCfg, null, 2) + '\n', 'utf8');
+  writeFileSync(winHooksPath, winWrapperBytes);
+  const winReceiptPath = join(winHealthySandbox.paths.installed, '.agy-install.json');
+  const winReceipt = JSON.parse(readFileSync(winReceiptPath, 'utf8'));
+  winReceipt.files.find(file => file.path === 'hooks.json').sha256 = sha256(winWrapperBytes);
+  atomicJson(winReceiptPath, winReceipt);
+  assert.deepEqual(
+    repairInstalledWakeupHook({ home: winHealthySandbox.home, installDir: winHealthySandbox.paths.installed, platform: 'win32' }),
+    { repaired: false, reason: 'already-valid' }
+  );
+
+  // Windows relative-script fallback (when the install path contains '%') also heals idempotently.
+  const winPercentSandbox = sandbox('agy%hook-');
+  t.after(winPercentSandbox.clean);
+  createSettingsStore(winPercentSandbox.paths.data).set({ externalSubagents: true });
+  await installPlugin({
+    bundle: original, home: winPercentSandbox.home, stop, platform: 'win32',
+    env: cleanEnv, execPath: 'C:\\Program Files\\nodejs\\node.exe'
+  });
+  const pctHooksPath = join(winPercentSandbox.paths.installed, 'hooks.json');
+  const pctCfg = JSON.parse(readFileSync(pctHooksPath, 'utf8'));
+  const winProgramExe = 'C:\\Program Files\\Antigravity\\Antigravity.exe';
+  pctCfg['agy-powertools/external-wakeup'].PreToolUse[0].hooks[0].command =
+    `"${winProgramExe}" ./scripts/external-worker-hook.mjs`;
+  const pctBytes = Buffer.from(JSON.stringify(pctCfg, null, 2) + '\n', 'utf8');
+  writeFileSync(pctHooksPath, pctBytes);
+  const pctReceiptPath = join(winPercentSandbox.paths.installed, '.agy-install.json');
+  const pctReceipt = JSON.parse(readFileSync(pctReceiptPath, 'utf8'));
+  pctReceipt.files.find(file => file.path === 'hooks.json').sha256 = sha256(pctBytes);
+  atomicJson(pctReceiptPath, pctReceipt);
+  const pctFirst = repairInstalledWakeupHook({
+    home: winPercentSandbox.home, installDir: winPercentSandbox.paths.installed, platform: 'win32'
+  });
+  assert.deepEqual(pctFirst, {
+    repaired: true,
+    command: `set "ELECTRON_RUN_AS_NODE=1" && "${winProgramExe}" ./scripts/external-worker-hook.mjs`
+  });
+  assert.deepEqual(
+    repairInstalledWakeupHook({ home: winPercentSandbox.home, installDir: winPercentSandbox.paths.installed, platform: 'win32' }),
+    { repaired: false, reason: 'already-valid' }
+  );
+
+  // Unquoted `set ELECTRON_RUN_AS_NODE=1 &&` leaks a trailing space into cmd.exe env and must be repaired.
+  const trailingSpaceSandbox = sandbox();
+  t.after(trailingSpaceSandbox.clean);
+  createSettingsStore(trailingSpaceSandbox.paths.data).set({ externalSubagents: true });
+  await installPlugin({
+    bundle: original, home: trailingSpaceSandbox.home, stop, platform: 'win32',
+    env: cleanEnv, execPath: 'C:\\Program Files\\nodejs\\node.exe'
+  });
+  const tsHooksPath = join(trailingSpaceSandbox.paths.installed, 'hooks.json');
+  const tsScriptPath = join(trailingSpaceSandbox.paths.installed, 'scripts', 'external-worker-hook.mjs');
+  const tsCfg = JSON.parse(readFileSync(tsHooksPath, 'utf8'));
+  tsCfg['agy-powertools/external-wakeup'].PreToolUse[0].hooks[0].command =
+    `set ELECTRON_RUN_AS_NODE=1 && "${winProgramExe}" "${tsScriptPath}"`;
+  const tsBytes = Buffer.from(JSON.stringify(tsCfg, null, 2) + '\n', 'utf8');
+  writeFileSync(tsHooksPath, tsBytes);
+  const tsReceiptPath = join(trailingSpaceSandbox.paths.installed, '.agy-install.json');
+  const tsReceipt = JSON.parse(readFileSync(tsReceiptPath, 'utf8'));
+  tsReceipt.files.find(file => file.path === 'hooks.json').sha256 = sha256(tsBytes);
+  atomicJson(tsReceiptPath, tsReceipt);
+  assert.deepEqual(
+    repairInstalledWakeupHook({ home: trailingSpaceSandbox.home, installDir: trailingSpaceSandbox.paths.installed, platform: 'win32' }),
+    { repaired: true, command: `set "ELECTRON_RUN_AS_NODE=1" && "${winProgramExe}" "${tsScriptPath}"` }
+  );
+
+  // An Electron command pointing at a foreign directory's same-named script is treated as unmanaged.
+  tsCfg['agy-powertools/external-wakeup'].PreToolUse[0].hooks[0].command =
+    `"${winProgramExe}" "C:\\other-plugin\\scripts\\external-worker-hook.mjs"`;
+  const foreignBytes = Buffer.from(JSON.stringify(tsCfg, null, 2) + '\n', 'utf8');
+  writeFileSync(tsHooksPath, foreignBytes);
+  tsReceipt.files.find(file => file.path === 'hooks.json').sha256 = sha256(foreignBytes);
+  atomicJson(tsReceiptPath, tsReceipt);
+  assert.deepEqual(
+    repairInstalledWakeupHook({ home: trailingSpaceSandbox.home, installDir: trailingSpaceSandbox.paths.installed, platform: 'win32' }),
+    { repaired: false, reason: 'unmanaged' }
+  );
+});
+
+test('repairInstalledWakeupHook moves a Linux hook to antigravity-app after the 2.42.0 rename', async t => {
+  const s = sandbox();
+  t.after(s.clean);
+  createSettingsStore(s.paths.data).set({ externalSubagents: true });
+  await installPlugin({ bundle: original, home: s.home, stop, platform: 'linux', env: {}, execPath: '/usr/bin/node' });
+  const hooksPath = join(s.paths.installed, 'hooks.json');
+  const receiptPath = join(s.paths.installed, '.agy-install.json');
+  const scriptPath = join(s.paths.installed, 'scripts', 'external-worker-hook.mjs');
+  const setHookCommand = (command, { updateReceipt = true } = {}) => {
+    const cfg = JSON.parse(readFileSync(hooksPath, 'utf8'));
+    cfg['agy-powertools/external-wakeup'].PreToolUse[0].hooks[0].command = command;
+    const bytes = Buffer.from(JSON.stringify(cfg, null, 2) + '\n');
+    writeFileSync(hooksPath, bytes);
+    if (updateReceipt) {
+      const receipt = JSON.parse(readFileSync(receiptPath, 'utf8'));
+      receipt.files.find(file => file.path === 'hooks.json').sha256 = sha256(bytes);
+      atomicJson(receiptPath, receipt);
+    }
+  };
+  const readHookCommand = () => JSON.parse(readFileSync(hooksPath, 'utf8'))['agy-powertools/external-wakeup'].PreToolUse[0].hooks[0].command;
+
+  // 1. Same-dir sibling rename: /opt/Antigravity/antigravity -> /opt/Antigravity/antigravity-app.
+  const existing = new Set(['/opt/Antigravity/antigravity']);
+  const repair = (opts = {}) => repairInstalledWakeupHook({
+    home: s.home,
+    installDir: s.paths.installed,
+    platform: 'linux',
+    env: {},
+    execPath: '/usr/bin/node',
+    exists: p => existing.has(p),
+    ...opts
+  });
+  setHookCommand(`ELECTRON_RUN_AS_NODE=1 '/opt/Antigravity/antigravity' '${scriptPath}'`);
+  assert.deepEqual(repair(), { repaired: false, reason: 'already-valid' });
+
+  existing.clear();
+  assert.deepEqual(repair(), { repaired: false, reason: 'already-valid' });
+
+  existing.add('/opt/Antigravity/antigravity-app');
+  const siblingCommand = `ELECTRON_RUN_AS_NODE=1 '/opt/Antigravity/antigravity-app' '${scriptPath}'`;
+  assert.deepEqual(repair(), { repaired: true, command: siblingCommand });
+  assert.equal(readHookCommand(), siblingCommand);
+  assert.deepEqual(repair(), { repaired: false, reason: 'already-valid' });
+
+  // 2. Relocated tar.gz install: no sibling in old dir, falls back to resolveAntigravityExecutable.
+  setHookCommand(`ELECTRON_RUN_AS_NODE=1 '/opt/Antigravity-2.41/antigravity' '${scriptPath}'`);
+  existing.clear();
+  existing.add('/opt/Antigravity-2.42/antigravity-app');
+  const relocatedCommand = `ELECTRON_RUN_AS_NODE=1 '/opt/Antigravity-2.42/antigravity-app' '${scriptPath}'`;
+  assert.deepEqual(
+    repair({ env: { ANTIGRAVITY_AGENTAPI_EXE: '/opt/Antigravity-2.42/resources/bin/language_server_linux_x64' } }),
+    { repaired: true, command: relocatedCommand }
+  );
+  assert.equal(readHookCommand(), relocatedCommand);
+
+  // Relocated antigravity-app binary also falls back to standard system location.
+  existing.clear();
+  existing.add('/usr/share/antigravity/antigravity-app');
+  const systemCommand = `ELECTRON_RUN_AS_NODE=1 '/usr/share/antigravity/antigravity-app' '${scriptPath}'`;
+  assert.deepEqual(repair(), { repaired: true, command: systemCommand });
+  assert.equal(readHookCommand(), systemCommand);
+
+  // 3. Safety: never rewrite to non-antigravity executables (e.g., AppImage), user-modified hooks, or custom hooks.
+  setHookCommand(`ELECTRON_RUN_AS_NODE=1 '/opt/Antigravity-2.41/antigravity' '${scriptPath}'`);
+  existing.clear();
+  existing.add('/opt/Antigravity-2.42.0.AppImage');
+  assert.deepEqual(repair({ env: { APPIMAGE: '/opt/Antigravity-2.42.0.AppImage' } }), { repaired: false, reason: 'already-valid' });
+  assert.equal(readHookCommand(), `ELECTRON_RUN_AS_NODE=1 '/opt/Antigravity-2.41/antigravity' '${scriptPath}'`);
+
+  existing.clear();
+  existing.add('/opt/Antigravity-modified/antigravity-app');
+  setHookCommand(`ELECTRON_RUN_AS_NODE=1 '/opt/Antigravity-modified/antigravity' '${scriptPath}'`, { updateReceipt: false });
+  assert.deepEqual(repair(), { repaired: false, reason: 'modified' });
+  assert.equal(readHookCommand(), `ELECTRON_RUN_AS_NODE=1 '/opt/Antigravity-modified/antigravity' '${scriptPath}'`);
+
+  const customCommand = `'/usr/local/bin/my-custom-wrapper' '${scriptPath}'`;
+  setHookCommand(customCommand);
+  assert.deepEqual(repair(), { repaired: false, reason: 'already-valid' });
+  assert.equal(readHookCommand(), customCommand);
+
+  // 4. macOS must not probe for antigravity-app.
+  let macProbeCount = 0;
+  setHookCommand(`ELECTRON_RUN_AS_NODE=1 '/Applications/Antigravity.app/Contents/MacOS/antigravity' '${scriptPath}'`);
+  assert.deepEqual(
+    repairInstalledWakeupHook({
+      home: s.home,
+      installDir: s.paths.installed,
+      platform: 'darwin',
+      env: {},
+      execPath: '/usr/bin/node',
+      exists: () => { macProbeCount += 1; return true; }
+    }),
+    { repaired: false, reason: 'already-valid' }
+  );
+  assert.equal(macProbeCount, 0);
+});
+
+test('Windows generated wakeup hook command executes cleanly in cmd.exe with exact ELECTRON_RUN_AS_NODE=1', { skip: process.platform !== 'win32' }, async t => {
+  const s = sandbox('agy space hook-');
+  t.after(s.clean);
+  const probeDir = join(s.root, 'probe dir');
+  mkdirSync(probeDir, { recursive: true });
+  const probeScript = join(probeDir, 'echo-env.mjs');
+  writeFileSync(probeScript, 'process.stdout.write(JSON.stringify({ v: process.env.ELECTRON_RUN_AS_NODE, arg: process.argv[2] || "" }));\n');
+  const cmdLine = `set "ELECTRON_RUN_AS_NODE=1" && "${process.execPath}" "${probeScript}" ok-arg`;
+  const run = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', cmdLine], { encoding: 'utf8', windowsVerbatimArguments: true });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(JSON.parse(run.stdout), { v: '1', arg: 'ok-arg' });
 });
 
 test('install replaces obsolete files, preserves settings and other plugins, and records a usable backup',async()=>{
@@ -313,7 +592,8 @@ test('verified update installs in a sandbox; bad downloads leave the existing ve
     const receipt = JSON.parse(readFileSync(join(s.paths.installed, '.agy-install.json'), 'utf8'));
     for (const file of receipt.files) assert.equal(sha256(readFileSync(join(s.paths.installed, file.path))), file.sha256);
     for (const file of receipt.optionalFiles) assert.equal(existsSync(join(s.paths.installed, file.path)), false);
-    assert.equal(receipt.optionalFiles.length, 3);
+    assert.equal(receipt.optionalFiles.length, 4);
+    assert.equal(existsSync(join(s.paths.installed, 'hooks.json')), false);
     assert.equal(existsSync(join(s.paths.installed, 'rules', 'AGENTS.md')), false);
     mkdirSync(job,{recursive:true});await assert.rejects(()=>runUpdateJob({...plan,asset:{...plan.asset,sha256:'0'.repeat(64)}},{fetcher:async()=>new Response(bytes),verify:async()=>{throw Error('should not install');}}),/校验/);assert.equal(JSON.parse(readFileSync(join(s.paths.installed,'plugin.json'))).version,newer.version);
   }finally{s.clean();}
@@ -947,15 +1227,92 @@ test('Issue #96 & PR #103: nested data links, home symlinks, dangling/volume-roo
     s2.clean();
   }
 
-  // 3. Symlinked home directory is rejected by maintenancePaths / installPlugin
+  // 3. Symlinked home directory is rejected when allowRootLink is false or target is invalid (dangling/file)
   const s3 = sandbox();
   try {
     const linkedHome = join(s3.root, 'linked-home');
     symlinkSync(s3.home, linkedHome, linkType);
-    assert.throws(() => maintenancePaths(linkedHome), /符号链接/);
-    await assert.rejects(() => installPlugin({ bundle: older, home: linkedHome, stop }), /符号链接/);
+    assert.throws(() => maintenancePaths(linkedHome, { allowRootLink: false }), /符号链接/);
+    const danglingHome = join(s3.root, 'dangling-home-link');
+    symlinkSync(join(s3.root, 'does-not-exist-home'), danglingHome, linkType);
+    assert.throws(() => maintenancePaths(danglingHome), /符号链接/);
+    await assert.rejects(() => installPlugin({ bundle: older, home: danglingHome, stop }), /符号链接/);
   } finally {
     s3.clean();
+  }
+
+  // 3b. Issue #779: valid directory junction/symlink for USERPROFILE/home (including non-ASCII real target) works end-to-end with TOCTOU pinning
+  const s3b = sandbox('agy-home-link-');
+  try {
+    const realNonAsciiHome = join(s3b.root, '佘洋阳');
+    mkdirSync(join(realNonAsciiHome, '.gemini', 'config'), { recursive: true });
+    atomicJson(join(realNonAsciiHome, '.gemini', 'config', 'config.json'), { plugins: { other: { enabled: true } } });
+    const asciiHomeLink = join(s3b.root, 'SheYang');
+    symlinkSync(realNonAsciiHome, asciiHomeLink, linkType);
+    const resolvedRealHome = realpathSync.native ? realpathSync.native(realNonAsciiHome) : realpathSync(realNonAsciiHome);
+    const pinned = maintenancePaths(asciiHomeLink);
+    assert.equal(pinned.home, resolvedRealHome);
+    assert.equal(pinned.logicalHome, resolve(asciiHomeLink));
+    assert.equal(pinned.root, join(resolvedRealHome, '.gemini'));
+
+    // Fresh install + in-app update + uninstall succeed through the home junction
+    const installed = await installPlugin({ bundle: older, home: asciiHomeLink, stop });
+    assert.equal(installed.version, older.version);
+    assert.equal(JSON.parse(readFileSync(join(realNonAsciiHome, '.gemini', 'config', 'plugins', 'agy-powertools', 'plugin.json'), 'utf8')).version, older.version);
+
+    const bytes = encodePackage(newer), name = releaseName(newer.version);
+    let plan;
+    await startUpdate({
+      home: asciiHomeLink,
+      currentVersion: older.version,
+      expectedVersion: newer.version,
+      project: { githubUrl: 'https://github.com/test/project' },
+      fetcher: async () => Response.json({ tag_name: 'v' + newer.version, assets: [{ name, state: 'uploaded', digest: 'sha256:' + sha256(bytes) }] }),
+      launch: async (script, file) => {
+        assert.ok(existsSync(script));
+        plan = acknowledgeUpdate(file);
+        return process.pid;
+      }
+    });
+    assert.equal((await updateStatus(asciiHomeLink)).status, 'preparing');
+    await runUpdateJob(plan, {
+      fetcher: async () => new Response(bytes),
+      verify: async ({ paths: p, version }) => {
+        assert.equal(JSON.parse(readFileSync(join(p.installed, 'plugin.json'), 'utf8')).version, version);
+      }
+    });
+    assert.equal((await updateStatus(asciiHomeLink)).status, 'completed');
+    assert.equal(JSON.parse(readFileSync(join(realNonAsciiHome, '.gemini', 'config', 'plugins', 'agy-powertools', 'plugin.json'), 'utf8')).version, newer.version);
+
+    // Mid-operation TOCTOU swap of the home junction is caught without touching the swapped target
+    const swappedHome = join(s3b.root, 'swapped-home');
+    mkdirSync(join(swappedHome, '.gemini', 'config', 'plugins', 'agy-powertools'), { recursive: true });
+    writeFileSync(join(swappedHome, '.gemini', 'sentinel.txt'), 'untouched');
+    await assert.rejects(() => installPlugin({
+      bundle: original,
+      home: asciiHomeLink,
+      stop: async () => {
+        unlinkSync(asciiHomeLink);
+        symlinkSync(swappedHome, asciiHomeLink, linkType);
+      }
+    }), /目录已更改/);
+    assert.equal(readFileSync(join(swappedHome, '.gemini', 'sentinel.txt'), 'utf8'), 'untouched');
+    unlinkSync(asciiHomeLink);
+    symlinkSync(realNonAsciiHome, asciiHomeLink, linkType);
+
+    // Nested plugin_data link under a junctioned home stays strictly rejected
+    const externalNested = join(s3b.root, 'external-nested');
+    mkdirSync(externalNested, { recursive: true });
+    const removed = await uninstallPlugin({ home: asciiHomeLink, purge: true, stop });
+    assert.equal(removed.removed, true);
+    assert.equal(lstatSync(asciiHomeLink).isSymbolicLink(), true);
+    const nestedPluginData = join(realNonAsciiHome, '.gemini', 'antigravity', 'plugin_data');
+    removeTreeEntries(nestedPluginData);
+    mkdirSync(join(realNonAsciiHome, '.gemini', 'antigravity'), { recursive: true });
+    symlinkSync(externalNested, nestedPluginData, linkType);
+    await assert.rejects(() => installPlugin({ bundle: older, home: asciiHomeLink, stop }), /符号链接/);
+  } finally {
+    s3b.clean();
   }
 
   // 4. Direct assertOwnedPath allowRootLink checks (dangling, volume-root, inner link, strict default)
@@ -1173,7 +1530,7 @@ test('Issue #93 & PR #105: sidecar.json and update-manager explicitly disable NO
             ok: true,
             status: 200,
             async text() {
-              return '## Gemini 4 Neon {% id="gemini-4-neon" %}\n{% tab title="Standard" %}\n* Input price\n* $3.50\n---\n* Output price\n* $16.00\n---\n* Context caching price\n* $0.20\n---\n{% /tab %}';
+              return '## Gemini 4 Neon {% id="gemini-neon" %}\n{% tab title="Standard" %}\n* Input price\n* $3.50\n---\n* Output price\n* $16.00\n---\n* Context caching price\n* $0.20\n---\n{% /tab %}';
             }
           };
         }
@@ -1185,7 +1542,7 @@ test('Issue #93 & PR #105: sidecar.json and update-manager explicitly disable NO
     assert.equal(requested.length, 2);
     assert.equal(requested[0].opts.timeoutMs, 10000);
     assert.equal(requested[1].opts.timeoutMs, 8000);
-    const neon = refreshed.rates.find(r => r.model === 'gemini-4-neon');
+    const neon = refreshed.rates.find(r => r.model === 'gemini-neon');
     assert.equal(neon.input, 3.5);
     assert.equal(neon.output, 16);
   } finally {
@@ -1691,4 +2048,289 @@ test('Issue #454 & #461: non-ASCII home supports occupied in-place update, beta 
     }
     s.clean();
   }
+});
+
+test('Issue #682: in-place synchronize prune tolerates nested ENOTEMPTY directories and persistently locked files while pruning unlocked obsolete entries', async t => {
+  const s = sandbox();
+  t.after(s.clean);
+  const paths = maintenancePaths(s.home);
+  const id = '11111111-2222-3333-4444-555555555555';
+  const marker = join(paths.data, 'install-recovery.json');
+  const backup = join(paths.data, 'backups', id, 'plugin');
+  atomicJson(paths.config, { plugins: { 'agy-powertools': { enabled: true } } });
+  atomicJson(join(paths.installed, 'plugin.json'), { name: 'agy-powertools', version: newer.version });
+  mkdirSync(join(paths.installed, 'obsolete-nested', 'deep', 'locked-dir'), { recursive: true });
+  writeFileSync(join(paths.installed, 'obsolete-nested', 'deep', 'unlocked.txt'), 'unlocked');
+  writeFileSync(join(paths.installed, 'obsolete-nested', 'deep', 'locked-dir', 'locked.txt'), 'locked');
+  writeFileSync(join(paths.installed, 'obsolete-nested', 'locked-inner-file.txt'), 'locked-inner');
+  writeFileSync(join(paths.installed, 'obsolete-locked-file.txt'), 'locked');
+  mkdirSync(join(paths.installed, 'obsolete-unlocked'), { recursive: true });
+  writeFileSync(join(paths.installed, 'obsolete-unlocked', 'old.txt'), 'old');
+  atomicJson(join(backup, 'plugin.json'), { name: 'agy-powertools', version: older.version });
+  writeFileSync(join(backup, 'previous.txt'), 'previous');
+  atomicJson(marker, {
+    id,
+    previous: { enabled: true },
+    replacement: 'in-place',
+    hadInstallation: true,
+    phase: 'verifying'
+  });
+
+  const lockedFile = join(paths.installed, 'obsolete-locked-file.txt');
+  const lockedInnerFile = join(paths.installed, 'obsolete-nested', 'locked-inner-file.txt');
+  const lockedNestedFile = join(paths.installed, 'obsolete-nested', 'deep', 'locked-dir', 'locked.txt');
+  const lockedNestedDir = join(paths.installed, 'obsolete-nested', 'deep');
+  const lockedOuterDir = join(paths.installed, 'obsolete-nested');
+  const nativeUnlink = fs.unlinkSync;
+  const nativeRmdir = fs.rmdirSync;
+  const unlinkCalls = [];
+  const unlinkMock = t.mock.method(fs, 'unlinkSync', target => {
+    unlinkCalls.push(target);
+    if (target === lockedFile) throw Object.assign(Error('locked file EBUSY'), { code: 'EBUSY' });
+    if (target === lockedInnerFile) throw Object.assign(Error('locked file EPERM'), { code: 'EPERM' });
+    if (target === lockedNestedFile) throw Object.assign(Error('locked file EBUSY'), { code: 'EBUSY' });
+    return nativeUnlink(target);
+  });
+  const rmdirMock = t.mock.method(fs, 'rmdirSync', target => {
+    if (target === lockedNestedDir || target === lockedOuterDir) {
+      throw Object.assign(Error('directory not empty'), { code: 'ENOTEMPTY' });
+    }
+    return nativeRmdir(target);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.equal(await recoverInterruptedInstall(paths, { stop: async () => {} }), true);
+    assert.equal(existsSync(marker), false);
+    assert.equal(JSON.parse(readFileSync(join(paths.installed, 'plugin.json'), 'utf8')).version, older.version);
+    assert.equal(readFileSync(join(paths.installed, 'previous.txt'), 'utf8'), 'previous');
+    assert.equal(existsSync(join(paths.installed, 'obsolete-unlocked')), false);
+    assert.equal(existsSync(join(paths.installed, 'obsolete-nested', 'deep', 'unlocked.txt')), false);
+    assert.equal(existsSync(lockedFile), true);
+    assert.equal(existsSync(lockedInnerFile), true);
+    assert.equal(existsSync(lockedNestedFile), true);
+    assert.ok(unlinkCalls.filter(target => target === lockedFile).length >= 3, 'locked unlink must be retried before tolerating persistent locks');
+  } finally {
+    unlinkMock.mock.restore();
+    rmdirMock.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test('Issue #682: in-place synchronize prune still rethrows non-retryable unlink errors', async t => {
+  const s = sandbox();
+  t.after(s.clean);
+  const paths = maintenancePaths(s.home);
+  const id = '11111111-2222-3333-4444-555555555555';
+  const marker = join(paths.data, 'install-recovery.json');
+  const backup = join(paths.data, 'backups', id, 'plugin');
+  atomicJson(paths.config, { plugins: { 'agy-powertools': { enabled: true } } });
+  atomicJson(join(paths.installed, 'plugin.json'), { name: 'agy-powertools', version: newer.version });
+  writeFileSync(join(paths.installed, 'obsolete-bad.txt'), 'bad');
+  atomicJson(join(backup, 'plugin.json'), { name: 'agy-powertools', version: older.version });
+  atomicJson(marker, {
+    id,
+    previous: { enabled: true },
+    replacement: 'in-place',
+    hadInstallation: true,
+    phase: 'verifying'
+  });
+  const badFile = join(paths.installed, 'obsolete-bad.txt');
+  const nativeUnlink = fs.unlinkSync;
+  const unlinkMock = t.mock.method(fs, 'unlinkSync', target => {
+    if (target === badFile) throw Object.assign(Error('io failure'), { code: 'EIO' });
+    return nativeUnlink(target);
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(
+      () => recoverInterruptedInstall(paths, { stop: async () => {} }),
+      error => error?.code === 'EIO'
+    );
+    assert.equal(existsSync(marker), true);
+  } finally {
+    unlinkMock.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test('Issue #693: host-managed sidecar defers interrupted-install rollback without touching config.json, but still clears verified markers in-process', async t => {
+  t.after(() => markHostManagedSidecar(false));
+  for (const scenario of ['verifying', 'replacing', 'verified']) {
+    await t.test(scenario, async t => {
+      const s = sandbox();
+      t.after(s.clean);
+      const paths = maintenancePaths(s.home);
+      const id = '11111111-2222-3333-4444-555555555555';
+      const marker = join(paths.data, 'install-recovery.json');
+      const backup = join(paths.data, 'backups', id, 'plugin');
+      const candidate = { name: 'agy-powertools', version: newer.version };
+      const previous = { enabled: true, keep: 'previous' };
+      const registration = { other: { enabled: true }, 'agy-powertools': { enabled: true, keep: 'candidate' } };
+      atomicJson(paths.config, { plugins: registration });
+      atomicJson(join(paths.installed, 'plugin.json'), candidate);
+      writeFileSync(join(paths.installed, 'candidate.txt'), 'candidate');
+      atomicJson(join(backup, 'plugin.json'), { ...candidate, version: older.version });
+      writeFileSync(join(backup, 'previous.txt'), 'previous');
+      atomicJson(marker, { id, previous, replacement: 'directory', hadInstallation: true, phase: scenario });
+      assert.equal(isHostManagedSidecar(paths), false);
+      const configBefore = readFileSync(paths.config, 'utf8');
+      const fetchMock = t.mock.method(globalThis, 'fetch', async () => { throw Error('host-managed sidecar must not call stopRuntimes before serveRuntime'); });
+
+      markHostManagedSidecar(true);
+      assert.equal(isHostManagedSidecar(paths), true);
+      try {
+        assert.equal(await recoverInterruptedInstall(paths), false);
+      } finally {
+        markHostManagedSidecar(false);
+      }
+      assert.equal(fetchMock.mock.callCount(), 0);
+      assert.equal(readFileSync(paths.config, 'utf8'), configBefore);
+      assert.equal(existsSync(join(paths.data, 'maintenance.lock')), false);
+      assert.equal(JSON.parse(readFileSync(paths.config, 'utf8')).plugins['agy-powertools'].enabled, true);
+      if (scenario === 'verified') {
+        assert.equal(existsSync(marker), false);
+        assert.deepEqual(JSON.parse(readFileSync(paths.config, 'utf8')).plugins, registration);
+        assert.deepEqual(JSON.parse(readFileSync(join(paths.installed, 'plugin.json'), 'utf8')), candidate);
+        assert.equal(existsSync(join(paths.installed, 'candidate.txt')), true);
+      } else {
+        assert.equal(existsSync(marker), true);
+        const pending = inspectPendingInstallRecovery(paths);
+        assert.equal(pending.exists, true);
+        assert.equal(pending.phase, scenario);
+        assert.equal(pending.needsRollback, true);
+        const logicalPending = inspectPendingInstallRecovery(installationPaths(s.home));
+        assert.equal(logicalPending.exists, true);
+        assert.equal(logicalPending.needsRollback, true);
+        assert.equal(JSON.parse(readFileSync(join(paths.installed, 'plugin.json'), 'utf8')).version, newer.version);
+        assert.equal(existsSync(join(paths.installed, 'candidate.txt')), true);
+      }
+    });
+  }
+});
+
+test('Issue #693: runtime records for the current pid still identify a host-managed sidecar without the process flag', async t => {
+  const s = sandbox();
+  t.after(s.clean);
+  t.after(() => markHostManagedSidecar(false));
+  const paths = maintenancePaths(s.home);
+  const runtime = join(paths.data, 'runtime');
+  assert.equal(isHostManagedSidecar(paths), false);
+  atomicJson(join(runtime, `${process.pid}-aced.json`), { id: 'agy-powertools', version: older.version, port: 45679, token: 'a'.repeat(48) });
+  assert.equal(isHostManagedSidecar(paths), true);
+  const id = '11111111-2222-3333-4444-555555555555';
+  const marker = join(paths.data, 'install-recovery.json');
+  const backup = join(paths.data, 'backups', id, 'plugin');
+  atomicJson(paths.config, { plugins: { 'agy-powertools': { enabled: true } } });
+  atomicJson(join(paths.installed, 'plugin.json'), { name: 'agy-powertools', version: newer.version });
+  atomicJson(join(backup, 'plugin.json'), { name: 'agy-powertools', version: older.version });
+  atomicJson(marker, { id, previous: { enabled: true }, replacement: 'directory', hadInstallation: true, phase: 'replacing' });
+  const configBefore = readFileSync(paths.config, 'utf8');
+  assert.equal(await recoverInterruptedInstall(paths), false);
+  assert.equal(readFileSync(paths.config, 'utf8'), configBefore);
+  assert.equal(existsSync(marker), true);
+  assert.equal(existsSync(join(paths.data, 'maintenance.lock')), false);
+});
+
+test('Issue #693: maintenance lock helper detects live owners and ignores stale or missing locks', async t => {
+  const s = sandbox();
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
+  await new Promise((resolveSpawn, rejectSpawn) => {
+    child.once('spawn', resolveSpawn);
+    child.once('error', rejectSpawn);
+  });
+  t.after(async () => {
+    const exited = new Promise(resolveExit => child.once('exit', resolveExit));
+    child.kill();
+    await exited;
+    s.clean();
+  });
+  const paths = maintenancePaths(s.home);
+  assert.equal(isMaintenanceLockBusy(paths), false);
+  const lockPath = join(paths.data, 'maintenance.lock');
+  atomicJson(lockPath, { pid: child.pid, nonce: 'live-owner', startedAt: Date.now() });
+  assert.equal(isMaintenanceLockBusy(paths), true);
+  atomicJson(lockPath, { pid: 999999999, nonce: 'dead-owner', startedAt: Date.now() });
+  assert.equal(isMaintenanceLockBusy(paths), false);
+  atomicJson(lockPath, { pid: child.pid, nonce: 'expired-owner', startedAt: Date.now() - 20 * 60 * 1000 });
+  assert.equal(isMaintenanceLockBusy(paths), false);
+});
+
+test('PR #695 audit: inspectPendingInstallRecovery validates marker structure and missing backups cleanly', async t => {
+  const s = sandbox();
+  t.after(s.clean);
+  const paths = maintenancePaths(s.home);
+  const marker = join(paths.data, 'install-recovery.json');
+  const id = '11111111-2222-3333-4444-555555555555';
+
+  // Missing marker
+  assert.deepEqual(inspectPendingInstallRecovery(paths), {
+    exists: false, valid: true, recoverable: false, phase: null, id: null, markerKey: null, reason: null, needsRollback: false
+  });
+
+  // Malformed JSON syntax
+  mkdirSync(paths.data, { recursive: true });
+  writeFileSync(marker, '{broken json');
+  let pending = inspectPendingInstallRecovery(paths);
+  assert.equal(pending.exists, true);
+  assert.equal(pending.valid, false);
+  assert.equal(pending.recoverable, false);
+  assert.equal(pending.needsRollback, false);
+  assert.equal(pending.reason, 'malformed');
+
+  // Missing required fields / bad id / bad replacement / bad phase
+  for (const invalidRecord of [
+    null,
+    [],
+    { phase: 'verifying' },
+    { id: 'not-a-uuid', replacement: 'directory', hadInstallation: true, phase: 'verifying' },
+    { id, replacement: 'unknown', hadInstallation: true, phase: 'verifying' },
+    { id, replacement: 'directory', hadInstallation: 'yes', phase: 'verifying' },
+    { id, replacement: 'directory', hadInstallation: true, phase: 'corrupt-phase' }
+  ]) {
+    atomicJson(marker, invalidRecord);
+    pending = inspectPendingInstallRecovery(paths);
+    assert.equal(pending.exists, true);
+    assert.equal(pending.valid, false);
+    assert.equal(pending.recoverable, false);
+    assert.equal(pending.needsRollback, false);
+    assert.equal(pending.reason, 'malformed');
+  }
+
+  // Valid verifying marker with missing backup (hadInstallation: true)
+  atomicJson(join(paths.installed, 'plugin.json'), { name: 'agy-powertools', version: newer.version });
+  atomicJson(marker, { id, previous: { enabled: true }, replacement: 'directory', hadInstallation: true, phase: 'verifying' });
+  pending = inspectPendingInstallRecovery(paths);
+  assert.equal(pending.exists, true);
+  assert.equal(pending.valid, true);
+  assert.equal(pending.recoverable, false);
+  assert.equal(pending.needsRollback, false);
+  assert.equal(pending.reason, 'missing-backup');
+
+  // Valid replacing marker with missing backup AND missing installed dir
+  rmSync(paths.installed, { recursive: true, force: true });
+  atomicJson(marker, { id, previous: { enabled: true }, replacement: 'directory', hadInstallation: true, phase: 'replacing' });
+  pending = inspectPendingInstallRecovery(paths);
+  assert.equal(pending.exists, true);
+  assert.equal(pending.valid, true);
+  assert.equal(pending.recoverable, false);
+  assert.equal(pending.needsRollback, false);
+  assert.equal(pending.reason, 'missing-backup');
+
+  // Valid replacing marker before backup was moved (installed dir still present) IS recoverable
+  atomicJson(join(paths.installed, 'plugin.json'), { name: 'agy-powertools', version: older.version });
+  pending = inspectPendingInstallRecovery(paths);
+  assert.equal(pending.exists, true);
+  assert.equal(pending.valid, true);
+  assert.equal(pending.recoverable, true);
+  assert.equal(pending.needsRollback, true);
+  assert.equal(pending.reason, null);
+
+  // Fresh install (hadInstallation: false) without backup IS recoverable
+  atomicJson(marker, { id, previous: undefined, replacement: 'directory', hadInstallation: false, phase: 'verifying' });
+  pending = inspectPendingInstallRecovery(paths);
+  assert.equal(pending.exists, true);
+  assert.equal(pending.valid, true);
+  assert.equal(pending.recoverable, true);
+  assert.equal(pending.needsRollback, true);
+  assert.equal(pending.reason, null);
 });

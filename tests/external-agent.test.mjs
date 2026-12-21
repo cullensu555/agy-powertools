@@ -3203,6 +3203,7 @@ test('Direct-API Gemini worker preserves thoughtSignature (including pendingThou
 function makeDirectWorkerFixture(t, {
   protocol = 'openai',
   model = 'gpt-6.2-sol',
+  baseUrl = 'https://relay.example/v1',
   permission = 'read-only',
   completeAgentTurnFn,
   fetcher,
@@ -3221,7 +3222,7 @@ function makeDirectWorkerFixture(t, {
     externalPermission: permission
   }), 'utf8');
   const providerStore = {
-    list: () => [{ id: 'prov_fix', name: 'FixtureRelay', protocol, baseUrl: 'https://relay.example/v1', apiKey: 'sk-fix', models: [model] }],
+    list: () => [{ id: 'prov_fix', name: 'FixtureRelay', protocol, baseUrl, apiKey: 'sk-fix', models: [model] }],
     get: id => (id === 'prov_fix' ? providerStore.list()[0] : null),
     resolveModel: ref => {
       const [pid, resolvedModel] = ref.split('::');
@@ -3230,7 +3231,7 @@ function makeDirectWorkerFixture(t, {
         ok: true,
         provider: { id: 'prov_fix', name: 'FixtureRelay', protocol },
         protocol,
-        baseUrl: 'https://relay.example/v1',
+        baseUrl,
         apiKey: 'sk-fix',
         model: resolvedModel
       };
@@ -3243,6 +3244,45 @@ function makeDirectWorkerFixture(t, {
   return { dataDir, cwd, providerStore, service, sessionPath, readSession };
 }
 
+test('OpenCode Go Direct API workers reuse their session through tool calls and persisted resumes', async t => {
+  const sessionIds = [];
+  const fetcher = async (_url, init) => {
+    sessionIds.push(new Headers(init.headers).get('x-opencode-session'));
+    const message = sessionIds.length === 1
+      ? { tool_calls: [{ id: 'list-1', type: 'function', function: { name: 'list_dir', arguments: '{"path":"."}' } }] }
+      : { content: 'Done' };
+    return Response.json({ choices: [{ message, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }] });
+  };
+  const { cwd, dataDir, providerStore, service, readSession, sessionPath } = makeDirectWorkerFixture(t, {
+    baseUrl: 'https://opencode.ai/inference/go/openai/v1', model: 'kimi-k3', fetcher
+  });
+  const worker = await service.runWorker({ prompt: 'List the workspace', cwd, enableProviderWebSearch: false });
+  assert.equal(worker.ok, true, worker.error);
+  assert.equal(worker.steps, 2);
+  const saved = readSession(worker.sessionId);
+  assert.match(saved.openCodeSessionId, /^ses_[a-f0-9]{32}$/);
+
+  const coldService = createExternalAgentService({ dataDir, providerStore, fetcher });
+  const resume = () => coldService.continueWorker({ sessionId: worker.sessionId, prompt: 'Continue', cwd, enableProviderWebSearch: false });
+  const continued = await resume();
+  assert.equal(continued.ok, true, continued.error);
+  assert.deepEqual(sessionIds, Array(3).fill(saved.openCodeSessionId));
+
+  const ask = await service.ask({ prompt: 'One-off question', enableProviderWebSearch: false });
+  assert.equal(ask.ok, true, ask.error);
+  assert.match(sessionIds[3], /^ses_[a-f0-9]{32}$/);
+  assert.notEqual(sessionIds[3], saved.openCodeSessionId);
+
+  const oldRecord = readSession(worker.sessionId);
+  delete oldRecord.openCodeSessionId;
+  writeFileSync(sessionPath(worker.sessionId), JSON.stringify(oldRecord));
+  const fromOldRecord = await resume();
+  assert.equal(fromOldRecord.ok, true, fromOldRecord.error);
+  const upgraded = readSession(worker.sessionId);
+  assert.match(upgraded.openCodeSessionId, /^ses_[a-f0-9]{32}$/);
+  assert.equal(sessionIds[4], upgraded.openCodeSessionId);
+  assert.notEqual(upgraded.openCodeSessionId, saved.openCodeSessionId);
+});
 test('Issue #325 attributes MCP workers using bounded full transcript recovery and retains ambiguous live workers', async t => {
   const tmp = makeTempDir('agy-full-transcript-');
   t.after(() => tmp.clean());
@@ -4147,7 +4187,7 @@ test('Codex grants full access only with opt-in, rechecks the resume ceiling, an
 test('direct API workers calibrate saved Gemini 4 Hydrogen none before sending requests', async t => {
   const { dir } = makeTempDir();
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const target = 'hydrogen::gemini-4-hydrogen';
+  const target = 'hydrogen::gemini-hydrogen';
   writeFileSync(join(dir, 'settings.json'), JSON.stringify({
     externalSubagents: true, externalWorkerTarget: target, externalWorkerEffort: 'none'
   }));
@@ -4156,7 +4196,7 @@ test('direct API workers calibrate saved Gemini 4 Hydrogen none before sending r
     dataDir: dir,
     providerStore: {
       list: () => [],
-      resolveModel: () => ({ ok: true, protocol: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta', model: 'gemini-4-hydrogen', apiKey: 'test-key' })
+      resolveModel: () => ({ ok: true, protocol: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta', model: 'gemini-hydrogen', apiKey: 'test-key' })
     },
     fetcher: async (_url, init) => {
       bodies.push(JSON.parse(init.body));
@@ -4961,4 +5001,271 @@ test('dead host reconciliation skips unsafe IDs in both legacy worker lists befo
   assert.deepEqual(readdirSync(liveDir), [`${validId}.json`]);
   assert.deepEqual(readdirSync(sessionsDir), []);
   assert.deepEqual(readdirSync(workersDir).sort(), ['live-status', 'live-status.json', 'sessions']);
+});
+
+test('runCompanionWorker resume preserves prior contextWindow across zero-usage init, failure, abort, and runtime maxTokens updates', async t => {
+  const tmp = makeTempDir('agy-ext-companion-resume-ctx-');
+  t.after(tmp.clean);
+
+  const dataDir = join(tmp.dir, 'data');
+  const pluginsDir = join(tmp.dir, 'plugins');
+  const workspaceDir = join(tmp.dir, 'workspace');
+  const modDir = join(pluginsDir, 'agy-powertools-mods-pi-ctx');
+  mkdirSync(dataDir, { recursive: true });
+  mkdirSync(modDir, { recursive: true });
+  mkdirSync(workspaceDir, { recursive: true });
+
+  writeFileSync(join(modDir, 'plugin.json'), JSON.stringify({
+    name: 'agy-powertools-mods-pi-ctx',
+    displayName: 'Pi Context Fixture',
+    version: '1.0.0',
+    author: 'tester',
+    description: 'Fixture companion mod for contextWindow resume preservation'
+  }), 'utf8');
+  writeFileSync(join(modDir, 'subagent-adapter.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'pi-ctx',
+    displayName: 'Pi Context Fixture',
+    runtime: 'node',
+    entry: 'adapter.mjs',
+    defaultModel: 'pi-model',
+    capabilities: {
+      streaming: true,
+      resume: true,
+      permissions: ['read-only', 'workspace-write']
+    }
+  }), 'utf8');
+  writeFileSync(join(modDir, 'adapter.mjs'), 'export {};\n', 'utf8');
+
+  writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({
+    enabled: true,
+    externalSubagents: true,
+    externalPermission: 'workspace-write',
+    externalWorkerTarget: 'mod:pi-ctx::default',
+    externalAllowModelOverride: true,
+    trustedCompanionAdapters: ['agy-powertools-mods-pi-ctx']
+  }), 'utf8');
+
+  let scenario = 'turn1';
+  let observedInitCtx = null;
+  let service;
+
+  service = createExternalAgentService({
+    dataDir,
+    pluginsDir,
+    listCodexModelsFn: async () => ({ available: false, models: [] }),
+    listClaudeModelsFn: async () => ({ available: false, models: [] }),
+    runCompanionAdapterExecFn: async ({ sessionId, signal, onProgress }) => {
+      if (scenario === 'turn1') {
+        const cw = {
+          usedTokens: 42000,
+          maxTokens: 200000,
+          cachedTokens: 30000,
+          usedPercent: 21,
+          maxSource: 'runtime',
+          usageSource: 'reported'
+        };
+        const snap = {
+          phase: 'completed',
+          eventType: 'done',
+          step: 1,
+          steps: [{ index: 1, text: 'turn 1 ok' }],
+          text: 'turn 1 ok',
+          model: 'pi-model',
+          sessionId: 'pi_sess_1',
+          adapterSessionId: 'pi_sess_1',
+          usage: { inputTokens: 120000, outputTokens: 15000, cachedInputTokens: 80000, totalTokens: 135000 },
+          lastUsage: { inputTokens: 42000, outputTokens: 3000, cachedInputTokens: 30000, totalTokens: 45000 },
+          durationMs: 500,
+          touchedFiles: [],
+          contextWindow: cw,
+          speedTps: 30
+        };
+        onProgress?.({ ...snap, phase: 'thinking', eventType: 'usage' });
+        return snap;
+      }
+
+      if (scenario === 'resume-fail-after-init') {
+        assert.equal(sessionId, 'pi_sess_1');
+        onProgress?.({
+          phase: 'starting',
+          eventType: 'init',
+          step: 0,
+          steps: [],
+          text: '',
+          model: 'pi-model',
+          sessionId: 'pi_sess_1',
+          adapterSessionId: 'pi_sess_1',
+          usage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, totalTokens: 0 },
+          durationMs: 10,
+          touchedFiles: [],
+          contextWindow: {
+            usedTokens: 0,
+            maxTokens: 128000,
+            cachedTokens: 0,
+            usedPercent: 0,
+            maxSource: 'estimate',
+            usageSource: 'estimate'
+          },
+          speedTps: null
+        });
+        observedInitCtx = service.getSessionDetail({ sessionId: turn1Res.sessionId }).session.contextWindow;
+        throw new Error('upstream crashed before first usage');
+      }
+
+      if (scenario === 'resume-abort-after-init') {
+        onProgress?.({
+          phase: 'starting',
+          eventType: 'init',
+          step: 0,
+          steps: [],
+          text: '',
+          model: 'pi-model',
+          sessionId: 'pi_sess_1',
+          adapterSessionId: 'pi_sess_1',
+          usage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, totalTokens: 0 },
+          durationMs: 10,
+          touchedFiles: [],
+          contextWindow: {
+            usedTokens: 0,
+            maxTokens: 200000,
+            cachedTokens: 0,
+            usedPercent: 0,
+            maxSource: 'estimate',
+            usageSource: 'estimate'
+          },
+          speedTps: null
+        });
+        const err = new Error('Operation aborted');
+        err.name = 'AbortError';
+        err.code = 'ABORT_ERR';
+        assert.ok(signal);
+        throw err;
+      }
+
+      if (scenario === 'resume-runtime-max-then-usage') {
+        onProgress?.({
+          phase: 'starting',
+          eventType: 'init',
+          step: 0,
+          steps: [],
+          text: '',
+          model: 'pi-model',
+          sessionId: 'pi_sess_1',
+          adapterSessionId: 'pi_sess_1',
+          usage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, totalTokens: 0 },
+          durationMs: 10,
+          touchedFiles: [],
+          contextWindow: {
+            usedTokens: 0,
+            maxTokens: 256000,
+            cachedTokens: 0,
+            usedPercent: 0,
+            maxSource: 'runtime',
+            usageSource: 'estimate'
+          },
+          speedTps: null
+        });
+        observedInitCtx = service.getSessionDetail({ sessionId: turn1Res.sessionId }).session.contextWindow;
+        const nextCw = {
+          usedTokens: 64000,
+          maxTokens: 256000,
+          cachedTokens: 48000,
+          usedPercent: 25,
+          maxSource: 'runtime',
+          usageSource: 'reported'
+        };
+        return {
+          phase: 'completed',
+          eventType: 'done',
+          step: 1,
+          steps: [{ index: 1, text: 'turn 4 ok' }],
+          text: 'turn 4 ok',
+          model: 'pi-model',
+          sessionId: 'pi_sess_1',
+          adapterSessionId: 'pi_sess_1',
+          usage: { inputTokens: 64000, outputTokens: 4000, cachedInputTokens: 48000, totalTokens: 68000 },
+          lastUsage: { inputTokens: 64000, outputTokens: 4000, cachedInputTokens: 48000, totalTokens: 68000 },
+          durationMs: 300,
+          touchedFiles: [],
+          contextWindow: nextCw,
+          speedTps: 40
+        };
+      }
+      throw new Error(`Unexpected scenario: ${scenario}`);
+    }
+  });
+
+  // 1. Initial turn records contextWindow (42000 / 200000, cached 30000)
+  const turn1Res = await service.runWorker({
+    target: 'mod:pi-ctx::default',
+    prompt: 'first turn',
+    cwd: workspaceDir
+  });
+  assert.equal(turn1Res.ok, true, turn1Res.error);
+  assert.equal(turn1Res.contextWindow.usedTokens, 42000);
+  assert.equal(turn1Res.contextWindow.cachedTokens, 30000);
+  assert.equal(turn1Res.contextWindow.newInputTokens, 12000);
+  assert.equal(turn1Res.contextWindow.cacheHitPercent, 71.4);
+  assert.equal(turn1Res.contextWindow.maxTokens, 200000);
+  assert.equal(turn1Res.contextWindow.usageSource, 'reported');
+
+  // 2. Resumed turn emits init(usedTokens: 0, maxSource: 'estimate') and fails before first usage
+  scenario = 'resume-fail-after-init';
+  observedInitCtx = null;
+  const failRes = await service.continueWorker({
+    sessionId: turn1Res.sessionId,
+    prompt: 'fail before usage',
+    cwd: workspaceDir
+  });
+  assert.equal(failRes.ok, false);
+  assert.equal(failRes.status, 'failed');
+  assert.equal(observedInitCtx.usedTokens, 42000);
+  assert.equal(observedInitCtx.cachedTokens, 30000);
+  assert.equal(observedInitCtx.maxTokens, 200000);
+  assert.equal(observedInitCtx.maxSource, 'runtime');
+  assert.equal(observedInitCtx.usageSource, 'reported');
+
+  const afterFailSession = service.getSessionDetail({ sessionId: turn1Res.sessionId }).session;
+  assert.equal(afterFailSession.contextWindow.usedTokens, 42000);
+  assert.equal(afterFailSession.contextWindow.cachedTokens, 30000);
+  assert.equal(afterFailSession.contextWindow.maxTokens, 200000);
+  assert.equal(afterFailSession.contextWindow.usageSource, 'reported');
+
+  // 3. Resumed turn emits init(usedTokens: 0) and aborts before first usage
+  scenario = 'resume-abort-after-init';
+  const abortRes = await service.continueWorker({
+    sessionId: turn1Res.sessionId,
+    prompt: 'abort before usage',
+    cwd: workspaceDir
+  });
+  assert.equal(abortRes.ok, false);
+  assert.equal(abortRes.status, 'aborted');
+  const afterAbortSession = service.getSessionDetail({ sessionId: turn1Res.sessionId }).session;
+  assert.equal(afterAbortSession.contextWindow.usedTokens, 42000);
+  assert.equal(afterAbortSession.contextWindow.cachedTokens, 30000);
+  assert.equal(afterAbortSession.contextWindow.usageSource, 'reported');
+
+  // 4. Resumed turn emits init(usedTokens: 0, maxTokens: 256000, maxSource: 'runtime'), merges maxTokens while keeping usedTokens, then updates on real usage
+  scenario = 'resume-runtime-max-then-usage';
+  observedInitCtx = null;
+  const okResumeRes = await service.continueWorker({
+    sessionId: turn1Res.sessionId,
+    prompt: 'succeed with new usage',
+    cwd: workspaceDir
+  });
+  assert.equal(okResumeRes.ok, true, okResumeRes.error);
+  assert.equal(observedInitCtx.usedTokens, 42000);
+  assert.equal(observedInitCtx.cachedTokens, 30000);
+  assert.equal(observedInitCtx.maxTokens, 256000);
+  assert.equal(observedInitCtx.maxSource, 'runtime');
+  assert.equal(observedInitCtx.usedPercent, 16.4);
+  assert.equal(observedInitCtx.usageSource, 'reported');
+
+  assert.equal(okResumeRes.contextWindow.usedTokens, 64000);
+  assert.equal(okResumeRes.contextWindow.cachedTokens, 48000);
+  assert.equal(okResumeRes.contextWindow.newInputTokens, 16000);
+  assert.equal(okResumeRes.contextWindow.cacheHitPercent, 75);
+  assert.equal(okResumeRes.contextWindow.maxTokens, 256000);
+  assert.equal(okResumeRes.contextWindow.usedPercent, 25);
 });

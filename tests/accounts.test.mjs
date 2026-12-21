@@ -15,6 +15,8 @@ import {
   formatResetCountdown,
   formatCompactCountdown,
   accountInitials,
+  accountSupportsModel,
+  rankAutoSwitchCandidates,
   selectAutoSwitchCandidate
 } from '../lib/account-helpers.mjs';
 import { createAccountsStore } from '../lib/accounts.mjs';
@@ -237,8 +239,8 @@ test('quota tracker isolates cycle samples by accountKey without cross-account b
   try {
     const tracker = createQuotaTracker(dir);
     const now = 1_700_000_000_000;
-    const reqs = [{ model: 'gemini-4-neon', timestampMs: now - 600_000, inputTokens: 1000, cacheReadTokens: 0, outputTokens: 500 }];
-    const rates = [{ model: 'gemini-4-neon', input: 3, output: 15, cache: 0.15 }];
+    const reqs = [{ model: 'gemini-neon', timestampMs: now - 600_000, inputTokens: 1000, cacheReadTokens: 0, outputTokens: 500 }];
+    const rates = [{ model: 'gemini-neon', input: 3, output: 15, cache: 0.15 }];
     tracker.observe([{ buckets: [{ bucketId: 'gemini-5h', remainingFraction: 0.8, resetTimeMs: now + 3600_000 }] }], reqs, rates, now, 'alpha@example.com');
     tracker.observe([{ buckets: [{ bucketId: 'gemini-5h', remainingFraction: 0.5, resetTimeMs: now + 7200_000 }] }], reqs, rates, now + 1000, 'beta@example.com');
 
@@ -808,6 +810,7 @@ test('AccountSwitcher, Quotas, and Settings implement master switch risk warning
   assert.equal(popText.includes('刷新全部额度'), false);
   assert.equal(popText.includes('切换账号'), false);
   assert.equal(popText.includes('5H 限额'), false);
+  assert.equal(popText.includes('5 小时限额'), false);
   assert.equal(popText.includes('实时同步'), false);
   assert.equal(popText.includes('已重置'), false);
   assert.equal(listUi.find(swTree, 'agy-account-row-acct-3').props.disabled, true);
@@ -1002,7 +1005,7 @@ test('quota tracker account timeline isolates multi-account quota estimates and 
   try {
     const tracker = createQuotaTracker(dir);
     const base = 1_795_000_000_000;
-    const rates = [{ model: 'gemini-4-neon', input: 2, output: 12, cache: 0.2 }];
+    const rates = [{ model: 'gemini-neon', input: 2, output: 12, cache: 0.2 }];
     const makeReq = (id, ts, inputTokens = 500_000) => ({
       id,
       model: 'Gemini 4 Neon (High)',
@@ -1173,7 +1176,7 @@ test('quota tracker uses incremental checkpoint calibration when cross-device us
     const tracker = createQuotaTracker(dir);
     const base = 1_795_400_000_000;
     const weeklyReset = base + 6 * 86400_000;
-    const rates = [{ model: 'gemini-4-neon', input: 2, output: 12, cache: 0.2 }];
+    const rates = [{ model: 'gemini-neon', input: 2, output: 12, cache: 0.2 }];
     const mkReq = (id, ts, inputTokens = 1_000_000) => ({
       id, model: 'Gemini 4 Neon (High)', timestampMs: ts, durationMs: 1000,
       inputTokens, cacheReadTokens: 0, outputTokens: 50_000 // cost = $2 + $0.6 = $2.60
@@ -1681,7 +1684,7 @@ test('QuickPopover reuses full panels across all 6 tabs with lazy loading, badge
   const sampleDashboard = {
     activeAccountEmail: 'alice@example.com',
     accountEmails: ['alice@example.com'],
-    pricing: { rates: [{ model: 'gemini-4-neon', input: 2, output: 12, cache: 0.2 }] },
+    pricing: { rates: [{ model: 'gemini-neon', input: 2, output: 12, cache: 0.2 }] },
     requests: [
       { id: 'r1', timestampMs: now - 3600_000, model: 'Gemini 4 Neon', inputTokens: 1000, cacheReadTokens: 3000, outputTokens: 500, costUsd: 0.12, status: 'success', tps: 42, ttftMs: 1200, cacheHitPercent: 75, conversationId: 'conv-1', accountEmail: 'alice@example.com' }
     ],
@@ -1874,8 +1877,8 @@ test('Pricing provides standard vs API promo basis switch, clean single-row rate
       status: 'live',
       checkedAt: '2026-11-24T10:00:00Z',
       rates: [
-        { model: 'gemini-4-carbon', input: 2, output: 10, cache: 0.1, until: futureUntil, next: { input: 4, output: 20, cache: 0.2 }, source: 'https://aistudio.google.com/docs/pricing' },
-        { model: 'gemini-4-neon', input: 3, output: 15, cache: 0.15, source: 'https://aistudio.google.com/docs/pricing' }
+        { model: 'gemini-carbon', input: 2, output: 10, cache: 0.1, until: futureUntil, next: { input: 4, output: 20, cache: 0.2 }, source: 'https://aistudio.google.com/docs/pricing' },
+        { model: 'gemini-neon', input: 3, output: 15, cache: 0.15, source: 'https://aistudio.google.com/docs/pricing' }
       ]
     },
     requests: [
@@ -1895,8 +1898,8 @@ test('Pricing provides standard vs API promo basis switch, clean single-row rate
   assert.equal(ui.find(priceTree, 'agy-pricing-mode-standard')?.props?.['aria-pressed'], true);
   assert.equal(ui.find(priceTree, 'agy-pricing-mode-promo')?.props?.['aria-pressed'], false);
 
-  const carbonRow = ui.findAll(priceTree, n => n.type === 'tr' && n.props?.['data-model'] === 'gemini-4-carbon')[0];
-  const neonRow = ui.findAll(priceTree, n => n.type === 'tr' && n.props?.['data-model'] === 'gemini-4-neon')[0];
+  const carbonRow = ui.findAll(priceTree, n => n.type === 'tr' && n.props?.['data-model'] === 'gemini-carbon')[0];
+  const neonRow = ui.findAll(priceTree, n => n.type === 'tr' && n.props?.['data-model'] === 'gemini-neon')[0];
   assert.ok(carbonRow && neonRow);
   const carbonText = ui.collectText(carbonRow);
   assert.equal(ui.find(carbonRow, 'agy-price-promo-tag'), null);
@@ -1935,7 +1938,7 @@ test('Pricing provides standard vs API promo basis switch, clean single-row rate
   assert.equal(changes[0].pricingMode, 'promo');
   priceTree = ui.renderPricing({ ...sampleDash, pricing: { ...sampleDash.pricing, mode: 'promo' } });
   assert.equal(ui.find(priceTree, 'agy-pricing-mode-promo')?.props?.['aria-pressed'], true);
-  const promoCarbonRow = ui.findAll(priceTree, n => n.type === 'tr' && n.props?.['data-model'] === 'gemini-4-carbon')[0];
+  const promoCarbonRow = ui.findAll(priceTree, n => n.type === 'tr' && n.props?.['data-model'] === 'gemini-carbon')[0];
   const promoTag = ui.find(promoCarbonRow, 'agy-price-promo-tag');
   assert.equal(promoTag?.props?.['data-active'], 'true');
   const promoText = ui.collectText(promoCarbonRow);
@@ -2044,6 +2047,9 @@ test('accountSupportsModel blocks incompatible Free/model accounts and rankAutoS
   assert.equal(accountSupportsModel(freeAcct, 'Claude Opus 5.5', 'claude'), false);
   assert.equal(accountSupportsModel(freeAcct, 'Orchestrator (Claude Opus 5.5)', 'claude'), false);
   assert.equal(accountSupportsModel(freeAcct, 'Gemini 4 Carbon (High)', 'gemini'), false);
+  assert.equal(accountSupportsModel(freeAcct, 'Gemini Carbon (High)', 'gemini'), false);
+  assert.equal(accountSupportsModel(freeAcct, 'Gemini Neon (XHigh)', 'gemini'), false);
+  assert.equal(accountSupportsModel(noClaude, 'Gemini Carbon (High)', 'gemini'), true);
   assert.equal(accountSupportsModel(noClaude, 'Claude Opus 5.5', 'claude'), false);
   assert.equal(accountSupportsModel(proTicking, 'Orchestrator (Claude Opus 5.5)', 'claude'), true);
 
@@ -2813,7 +2819,7 @@ test('Token unit (compact/zh), silent live FX currency display (USD/CNY with 6.7
     pricing: {
       mode: 'standard',
       rates: [
-        { model: 'gemini-4-carbon', input: 4, output: 20, cache: 0.2, cacheWrite: 5, until: '2099-01-01', next: { input: 4, output: 20, cache: 0.2, cacheWrite: 5 } }
+        { model: 'gemini-carbon', input: 4, output: 20, cache: 0.2, cacheWrite: 5, until: '2099-01-01', next: { input: 4, output: 20, cache: 0.2, cacheWrite: 5 } }
       ]
     },
     requests: [
@@ -3526,7 +3532,7 @@ test('v2.17.2 UI: Progress supports failed/skipped & stops spinning when idle, N
     {
       lang: 'en',
       state: { circuitOpen: true },
-      expected: 'Auto-relaunch paused after repeated failures (circuit open). Check your proxy and click Relaunch below to recover.'
+      expected: 'Auto-relaunch paused after repeated failures. Check your proxy and click Relaunch below to resume.'
     },
     {
       lang: 'zh-CN',
@@ -4014,7 +4020,7 @@ test('Issue #135 Settings renders pasteCollapse toggle and subordinate threshold
   const enRowText = `${enUi.collectText(enRow)} ${enRow.props.description || ''}`;
   const enDrawerText = enUi.collectText(enUi.find(enTree, 'agy-setting-row-pasteCollapseThreshold'));
   assert.ok(enRowText.includes('Auto-attach long pasted text'));
-  assert.ok(enRowText.includes('local PowerTools data directory'));
+  assert.ok(enRowText.includes('local Powertools data directory'));
   assert.ok(enRowText.includes('up to 32 MiB'));
   assert.ok(enDrawerText.includes('Threshold'));
   assert.ok(enDrawerText.includes('2,000 chars'));
@@ -5210,7 +5216,7 @@ test('Issue #228 follow-up: custom provider thinking levels match model capabili
       hasApiKey: true,
       models: [
         'ais/gemini-3.8-flash',
-        'gemini-4-neon',
+        'gemini-neon',
         'gemini-3.8-flash-high',
         'gpt-4o',
         'deepseek-v4-flash-vision',
@@ -5252,12 +5258,12 @@ test('Issue #228 follow-up: custom provider thinking levels match model capabili
   assert.equal(ui.collectText(ui.find(tree, 'agy-setting-externalWorkerTarget-effort-badge')).trim(), 'High');
 
   // Gemini 4 Neon keeps High selected and exposes XHigh.
-  ui.find(tree, 'agy-setting-externalWorkerTarget-option-prov-cpa::gemini-4-neon').props.onClick();
-  assert.deepEqual({ ...changes.at(-1) }, { externalWorkerTarget: 'prov-cpa::gemini-4-neon' });
+  ui.find(tree, 'agy-setting-externalWorkerTarget-option-prov-cpa::gemini-neon').props.onClick();
+  assert.deepEqual({ ...changes.at(-1) }, { externalWorkerTarget: 'prov-cpa::gemini-neon' });
   tree = ui.renderSettings();
   pane = ui.find(tree, 'agy-external-effort-pane');
   for (const lvl of ['default', 'low', 'medium', 'high', 'xhigh']) {
-    assert.ok(ui.find(pane, `agy-setting-externalWorkerEffort-${lvl}`), `gemini-4-neon should expose ${lvl}`);
+    assert.ok(ui.find(pane, `agy-setting-externalWorkerEffort-${lvl}`), `gemini-neon should expose ${lvl}`);
   }
   assert.equal(ui.find(pane, 'agy-setting-externalWorkerEffort-none'), null);
 
@@ -7119,7 +7125,7 @@ test('Issue #208 CLI source badges/filters/search & includeCliUsage toggle and h
   ui.find(ovTree, 'agy-overview-source-filter-cli').props.onClick();
   ovTree = ui.renderOverview(mixedDash);
   assert.ok(ui.collectText(ovTree).includes('claude-sonnet-4-6'));
-  assert.equal(ui.collectText(ovTree).includes('gemini-4-carbon'), false);
+  assert.equal(ui.collectText(ovTree).includes('gemini-carbon'), false);
 
   // 3. Settings -> Stats & Chat: includeCliUsage toggle
   let settingsTree = ui.renderSettings();
@@ -8611,7 +8617,7 @@ test('A mismatch offers to restore the current window account and shows exactly 
   const qui = createPanelHarness(quarantinedStore, { language: 'en' }, { capabilities: pair[0] });
   const quarantinePanel = qui.renderQuotas();
   const banner = qui.collectText(qui.find(quarantinePanel, 'agy-credential-mismatch'));
-  assert.match(banner, /quarantined automatically.*sign in again.*other@example\.com/);
+  assert.match(banner, /automatically quarantined.*sign in again.*other@example\.com/);
   qui.find(quarantinePanel, 'agy-switch-account-other').props.onClick();
   assert.ok(qui.find(qui.renderQuotas(), 'agy-add-account-dialog'));
 });
@@ -8745,11 +8751,11 @@ test('pricing and error tables apply fixed height styles to all of their data ro
   const ui = createPanelHarness(null, { language: 'en' }, {
     document: { createElement: () => ({ dataset: {}, remove() {} }), head: { append: item => styles.push(item.textContent) } },
     capabilities: { models: [
-      { modelId: 'gemini-4-neon-high' }, { modelId: 'gemini-4-neon-low' }, { modelId: 'gemini-4-argon' }, { modelId: 'Orchestrator (Neon)' }
+      { modelId: 'gemini-neon-high' }, { modelId: 'gemini-neon-low' }, { modelId: 'gemini-argon' }, { modelId: 'Orchestrator (Neon)' }
     ] }
   });
   const priceTree = ui.renderPricing({ pricing: { rates: [
-    { model: 'gemini-4-argon', input: 1, output: 2 },
+    { model: 'gemini-argon', input: 1, output: 2 },
     { model: 'gemini-3.6-flash', input: 0.5, output: 1 }
   ] } });
   const prices = ui.find(priceTree, 'agy-price-table');
@@ -9496,10 +9502,10 @@ test('Issue #422: Settings renders externalAllowModelOverride toggle under Exter
 
 test('account switch failure reasons propagate from relaunch-ack to credentialMismatch banners across all locales', async () => {
   const cases = [
-    ['credential-writers-still-running', '外部凭据进程', 'external credential writer'],
+    ['credential-writers-still-running', '外部凭据进程', 'another process may update your credentials'],
     ['profile-cleanup-failed', 'app_storage.json', 'app_storage.json'],
     ['elevated-process-running', '管理员权限', 'Administrator'],
-    ['credential-readback-mismatch', '校验不一致', 'readback verification']
+    ['credential-readback-mismatch', '校验不一致', 'could not verify the credentials']
   ];
 
   for (const [reason, zhSnippet, enSnippet] of cases) {
@@ -9605,10 +9611,10 @@ test('account switch failure reasons propagate from relaunch-ack to credentialMi
   }
 
   const newKeys = [
-    'Last account switch was aborted because an external credential writer (such as agy CLI or another editor extension language_server) was still running. Close it and retry',
-    'Last account switch could not update app_storage.json or credential scope files because another process locked them. Close the conflicting tool and retry',
-    'Last account switch was aborted because an elevated Administrator Antigravity or language_server process could not be closed. Exit it manually and retry',
-    'Last account switch failed credential readback verification (likely overwritten by an external CLI or tool). Close conflicting tools and retry'
+    'Powertools stopped the account switch because another process may update your credentials. Close the process (for example, the agy CLI or another editor’s language_server) and try again.',
+    'Powertools could not switch accounts because another process locked app_storage.json or the credential scope files. Close the application using those files and try again.',
+    'Powertools could not close Antigravity or language_server because it was running as Administrator. Close it manually and try switching accounts again.',
+    'Powertools could not verify the credentials it just saved. Another tool may have overwritten them. Close any tools that manage these credentials and try again.'
   ];
   for (const lang of SUPPORTED_LANGUAGES) {
     if (lang === 'en' || lang === 'zh-CN' || lang === 'zh-TW') continue;
@@ -9650,4 +9656,40 @@ test('Issue #496: Overview and SubagentWorkspace demote non-running entries from
   assert.equal(ui.find(ws, 'agy-ext-subagent-stop'), null, 'Stop button must not render for stale worker');
   assert.equal(ui.find(ws, 'agy-subws-live-status'), null, 'live running indicator must not render for stale worker');
   assert.ok(ui.find(ws, 'agy-ext-subagent-send'), 'Send button must stay available when selected worker is stale');
+});
+
+test('accountSupportsModel and rankAutoSwitchCandidates allow paid accounts where Argon shares the Gemini quota group while still blocking Free tier', () => {
+  const now = 1_700_000_000_000;
+  const sharedArgonPro = {
+    id: 'pro-shared-argon', email: 'pro@example.com', disabled: false, hasCredential: true,
+    tier: { id: 'g1-pro-tier', name: 'Google AI Pro' },
+    availableModels: ['Gemini 4 Argon (High)', 'Gemini 4 Neon (High)'],
+    groups: [
+      { displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.9, resetTimeMs: now + 3600_000 }] },
+      { displayName: 'Claude and GPT models', buckets: [{ bucketId: '3p-5h', window: '5h', remainingFraction: 0.9, resetTimeMs: now + 3600_000 }] },
+    ],
+  };
+  const freeGeminiOnly = {
+    ...sharedArgonPro,
+    id: 'free-gemini', email: 'free@example.com',
+    tier: { id: 'g1-free-tier', name: 'Free' },
+    availableModels: [],
+  };
+  assert.equal(accountSupportsModel(sharedArgonPro, 'Gemini 4 Argon (High)', 'gemini'), true);
+  assert.equal(accountSupportsModel(freeGeminiOnly, 'Gemini 4 Argon (High)', 'gemini'), false);
+  assert.equal(accountSupportsModel(freeGeminiOnly, 'Orchestrator (Argon)', 'gemini'), false);
+  assert.deepEqual(
+    rankAutoSwitchCandidates([sharedArgonPro, freeGeminiOnly], 'active', 'gemini', now, 0.05, {
+      activeModel: 'Gemini 4 Argon (High)',
+      autoSwitchQuotaGroup: 'active',
+    }).map(r => r.acct.id),
+    ['pro-shared-argon']
+  );
+  assert.deepEqual(
+    rankAutoSwitchCandidates([sharedArgonPro, freeGeminiOnly], 'active', 'gemini', now, 0.05, {
+      activeModel: 'Gemini 4 Argon (High)',
+      autoSwitchQuotaGroup: 'any',
+    }).map(r => r.acct.id),
+    ['pro-shared-argon']
+  );
 });
