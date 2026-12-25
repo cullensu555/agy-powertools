@@ -318,6 +318,22 @@ Die folgenden Erweiterungen werden unabhängig von Community-Autoren gepflegt un
 
 ## Changelog
 
+### v2.20.22
+
+**Fehlerbehebungen**
+- **fonts** Die App friert beim Öffnen der Schriftliste nicht mehr ein, wenn viele Schriften installiert sind (#838, PR #848)
+- **remote-control** Unterhaltungen auf anderen Geräten bleiben nicht mehr im Ladezustand hängen, und ältere Nachrichten werden wieder geladen (#845, PR #849)
+
+### v2.20.21
+
+**Fehlerbehebungen**
+- **accounts** Behoben: Der automatische Kontowechsel blieb aus, wenn das Kontingent aufgebraucht war, aber noch ein kleiner Rest angezeigt wurde. Für Orchestrator (Neon / Carbon) und Modelle eigener Anbieter werden nun passende Konten gefunden, und Konten ohne das aktuelle Modell werden übersprungen (#833)
+- **auto-allow** Behoben: Das automatische Zulassen von Berechtigungsanfragen funktionierte nicht, wenn Antigravity seine eigene nicht englische Oberfläche verwendet (#840)
+- **providers** Behoben: CommandCode-Anfragen wurden wegen fehlender Sitzungs-ID abgelehnt (#839)
+- **updates** Automatische Updates werden verschoben, solange externe Subagenten laufen, damit deren Arbeit nicht mehr unterbrochen wird (PR #844)
+- **install** Behoben: Installation und Updates schlugen fehl, wenn `.gemini` auf einem exFAT-Laufwerk liegt (#843)
+- **git** Behoben: Branches mit demselben Namen wie ein Tag wurden im Eingabefeld falsch aufgelistet und ließen sich nicht wechseln (PR #834)
+
 ### v2.20.20
 
 **Fehlerbehebungen**
@@ -325,6 +341,9 @@ Die folgenden Erweiterungen werden unabhängig von Community-Autoren gepflegt un
 - **overview** Das Übersichtsfenster verschwindet nicht mehr, wenn das Fenster zwischen Bildschirmen mit unterschiedlicher Skalierung verschoben wird (PR #832)
 - **proxy** Proxys nur mit Passwort verlieren ihr Passwort nach einem Neustart aus der App nicht mehr und verbinden sich wieder (PR #827)
 - **subagents** Es wird nicht mehr die ursprüngliche Unterhaltung geweckt, wenn eine andere das Warten auf einen externen Subagenten übernommen hat (#828)
+
+<details>
+<summary>v2.20.19 / v2.20.0</summary>
 
 ### v2.20.19
 
@@ -337,9 +356,6 @@ Die folgenden Erweiterungen werden unabhängig von Community-Autoren gepflegt un
 **Fehlerbehebungen**
 - **compat** Anpassung an die geänderte Einstellungszeilen-Struktur in Antigravity 2.43.0, sodass die Kompatibilitätsprüfung den Plugin-Start nach dem Update nicht mehr blockiert (#817, #819, PR #812)
 - **i18n** Unterstützung der offiziellen mehrsprachigen Oberfläche in Antigravity 2.42+ / 2.43.0 für Seitenleisten-Gruppenstile, Kontextmenüs, Nur finale Antwort kopieren, Live-Statuserkennung und türkische Dauer-Labels (PR #821)
-
-<details>
-<summary>v2.20.17 / v2.20.0</summary>
 
 ### v2.20.17
 

@@ -328,6 +328,60 @@ test('异步字体检测完成后不覆盖已关闭的插件，也不会在卸�
   assert.equal(p.document.documentElement.hasAttribute('data-agy-custom-font'), false);
 });
 
+test('Issue #838: 本地字体加载不主动全量读 blob，本地化串行受控、命中内置别名跳过读盘且支持即时暂停', async () => {
+  const p = fontPage();
+  await new Promise(resolve => setImmediate(resolve));
+  p.context.requestIdleCallback = cb => { setImmediate(cb); return 1; };
+  const readLog = [];
+  let active = 0, maxActive = 0;
+  let releaseSecond = null;
+  const makeFace = (family, hold = false) => ({
+    family,
+    style: 'Regular',
+    postscriptName: `${family}-Regular`,
+    blob: async () => {
+      active++;
+      maxActive = Math.max(maxActive, active);
+      readLog.push(family);
+      if (hold) await new Promise(resolve => { releaseSecond = resolve; });
+      else await new Promise(resolve => setImmediate(resolve));
+      active--;
+      return new Blob(['invalid']);
+    }
+  });
+  p.context.queryLocalFonts = async () => [
+    makeFace('Microsoft JhengHei'),
+    makeFace('MingLiU-ExtB'),
+    makeFace('SimSun-ExtB'),
+    makeFace('Custom A'),
+    makeFace('Custom B', true),
+    makeFace('Custom C'),
+    makeFace('Custom D')
+  ];
+  p.context.navigator = { permissions: { query: async () => ({ state: 'granted' }) } };
+
+  // 1. 仅加载字体列表时不读取任何 blob；内置 Windows CJK 别名直接生效
+  const families = await p.env.loadLocalFonts({ reuse: true, localize: false });
+  assert.equal(families.length, 7);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(readLog, []);
+  assert.equal(p.env.fontInfo('Microsoft JhengHei').cn, '微软正黑体');
+  assert.equal(p.env.fontInfo('MingLiU-ExtB').cn, '细明体-ExtB');
+  assert.equal(p.env.fontInfo('SimSun-ExtB').cn, '宋体-ExtB');
+
+  // 2. 指定可见字体本地化时跳过内置别名、单并发串行读取，且 pauseFontLocalization 可中止剩余队列
+  p.env.localizeFonts(['Microsoft JhengHei', 'Custom A', 'Custom B', 'Custom C'], { all: true });
+  for (let i = 0; i < 10 && !releaseSecond; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(maxActive, 1);
+  assert.deepEqual(readLog, ['Custom A', 'Custom B']);
+  p.env.pauseFontLocalization();
+  releaseSecond();
+  for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(readLog, ['Custom A', 'Custom B']);
+
+  p.context.__agyPowertools.dispose();
+});
+
 test('multi-pane conversations with multiple composers stay healthy without triggering reload loops', () => {
   const p = page(true);
   p.context.location.pathname = '/c/conv-1';
@@ -15761,9 +15815,9 @@ test('Issue #250: autoSwitchQuotaGroup filters both 5% forced verification and d
       await new Promise(resolve => setImmediate(resolve));
     };
     await flush();
-    const tick = async (ms = 0, running = false) => {
+    const tick = async (ms = 0, running = false, turn = {}) => {
       fakeNow += ms;
-      execState = { conversationId: 'conv-qgroup', status: running ? 2 : 1, notFullyIdle: false };
+      execState = { conversationId: 'conv-qgroup', status: running ? 2 : 1, notFullyIdle: false, ...turn };
       findInterval(2000).cb();
       await flush();
     };
@@ -15868,6 +15922,55 @@ test('Issue #250: autoSwitchQuotaGroup filters both 5% forced verification and d
     const accountB = await createHarness({ autoSwitchQuotaGroup: 'active', model, geminiFrac: 0.8, claudeFrac: 0 });
     assert.deepEqual(accountA.candidateCalls, [{ depletedGroupKey: 'gemini', activeModel: model, autoSwitchQuotaGroup: 'active' }]);
     assert.deepEqual(accountB.candidateCalls, []);
+  });
+
+  await t.test('Issue #833: a turn refused for quota switches accounts although a little quota is still reported', async () => {
+    const reached = { errorText: 'RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 2h13m5s.' };
+    const forced = quota => quota.quotaCalls.filter(call => call.forceRefresh === true).length;
+
+    // The turn starts at 40% and the server refuses it at 0.88%, with no earlier low reading.
+    const quota = await createHarness({ model: 'Orchestrator (Neon)', autoSwitchQuotaGroup: 'active', geminiFrac: 0.4 });
+    await quota.tick(1000, true, { turnStartStepIndex: 4 });
+    quota.setQuotas({ gemini: 0.0088 });
+    await quota.tick(1000, false, { turnStartStepIndex: 4, live: reached });
+    assert.equal(forced(quota), 1);
+    assert.deepEqual(quota.candidateCalls, [{ depletedGroupKey: 'gemini', activeModel: 'Orchestrator (Neon)', autoSwitchQuotaGroup: 'active' }]);
+    assert.ok(quota.banner());
+    for (let i = 0; i < 6; i++) quota.countdownTick();
+    await quota.flush();
+    assert.equal(quota.switchCalls.length, 1);
+
+    // A turn refused between two polls is never seen running.
+    const fast = await createHarness({ geminiFrac: 0.03 });
+    await fast.tick(1000, false, { turnStartStepIndex: 4 });
+    await fast.tick(1000, false, { turnStartStepIndex: 6, live: { genError: 'You have exhausted your capacity on this model. Resets in 3h.' } });
+    assert.equal(fast.candidateCalls.length, 1);
+
+    // Low quota without an error, a refusal with plenty of quota, another kind of error, and an old failed turn do not switch.
+    for (const [geminiFrac, turns] of [
+      [0.03, [[true, { turnStartStepIndex: 4 }], [false, { turnStartStepIndex: 4 }]]],
+      [0.4, [[true, { turnStartStepIndex: 4 }], [false, { turnStartStepIndex: 4, live: reached }]]],
+      [0.03, [[true, { turnStartStepIndex: 4 }], [false, { turnStartStepIndex: 4, live: { errorText: 'code 429: Too many requests' } }]]],
+      [0.03, [[false, { turnStartStepIndex: 4, live: reached }], [false, { turnStartStepIndex: 4, live: reached }]]]
+    ]) {
+      const idle = await createHarness({ geminiFrac });
+      for (const [running, turn] of turns) await idle.tick(1000, running, turn);
+      assert.deepEqual(idle.candidateCalls, []);
+      assert.equal(idle.banner(), undefined);
+    }
+
+    // Once a later turn succeeds, the earlier refusal no longer counts.
+    const recovered = await createHarness({ geminiFrac: 0.03 });
+    await recovered.tick(1000, true, { turnStartStepIndex: 4 });
+    await recovered.tick(1000, false, { turnStartStepIndex: 4, live: reached });
+    assert.equal(recovered.candidateCalls.length, 1);
+    await recovered.tick(1000, true, { turnStartStepIndex: 6 });
+    await recovered.tick(1000, false, { turnStartStepIndex: 6 });
+    await recovered.tick(65_000, false, { turnStartStepIndex: 6 });
+    assert.equal(recovered.candidateCalls.length, 1);
+    for (let i = 0; i < 6; i++) recovered.countdownTick();
+    await recovered.flush();
+    assert.deepEqual(recovered.switchCalls, []);
   });
 
   await t.test('active mode uses a single quota group when no model is selected', async () => {

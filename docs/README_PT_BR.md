@@ -318,6 +318,22 @@ As extensões abaixo são mantidas e publicadas de forma independente por autore
 
 ## Registro de alterações
 
+### v2.20.22
+
+**Correções**
+- **fonts** Correção do travamento do aplicativo ao abrir a lista de fontes quando há muitas fontes instaladas (#838, PR #848)
+- **remote-control** Correção das conversas de outros dispositivos que ficavam carregando e das mensagens antigas que muitas vezes não carregavam (#845, PR #849)
+
+### v2.20.21
+
+**Correções**
+- **accounts** Corrige a troca automática de conta que não era acionada quando a cota acabava, mas um pequeno saldo ainda era exibido. Agora são encontradas contas candidatas para Orchestrator (Neon / Carbon) e modelos de provedores personalizados, e contas sem o modelo atual são ignoradas (#833)
+- **auto-allow** Corrige a permissão automática de solicitações que não funcionava quando o Antigravity usa a própria interface em outro idioma que não o inglês (#840)
+- **providers** Corrige a rejeição de solicitações ao CommandCode por falta do identificador de sessão (#839)
+- **updates** Adia as atualizações automáticas enquanto houver subagentes externos em execução, para não interromper o trabalho deles (PR #844)
+- **install** Corrige falhas de instalação e atualização quando `.gemini` está em uma unidade exFAT (#843)
+- **git** Corrige branches com o mesmo nome de uma tag, que apareciam de forma errada na lista da caixa de entrada e não podiam ser selecionados (PR #834)
+
 ### v2.20.20
 
 **Correções**
@@ -325,6 +341,9 @@ As extensões abaixo são mantidas e publicadas de forma independente por autore
 - **overview** Correção do painel de visão geral que sumia ao mover a janela entre telas com escalas diferentes (PR #832)
 - **proxy** Correção de proxies somente com senha, que perdiam a senha e não conectavam após reiniciar pelo aplicativo (PR #827)
 - **subagents** Correção da reativação da conversa original quando outra conversa já havia assumido a espera por um subagente externo (#828)
+
+<details>
+<summary>v2.20.19 / v2.20.0</summary>
 
 ### v2.20.19
 
@@ -337,9 +356,6 @@ As extensões abaixo são mantidas e publicadas de forma independente por autore
 **Correções**
 - **compat** Adaptação à nova estrutura de linhas de configuração do Antigravity 2.43.0, corrigindo o bloqueio de compatibilidade que impedia o carregamento do plugin após a atualização (#817, #819, PR #812)
 - **i18n** Suporte à interface multilíngue oficial do Antigravity 2.42+ / 2.43.0 para estilos de grupos na barra lateral, menu de contexto, cópia apenas da resposta final, detecção de estado em tempo real e rótulos de duração em turco (PR #821)
-
-<details>
-<summary>v2.20.17 / v2.20.0</summary>
 
 ### v2.20.17
 
